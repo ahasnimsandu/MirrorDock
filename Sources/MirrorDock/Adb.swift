@@ -20,6 +20,8 @@ struct Device: Identifiable, Equatable {
 enum Adb {
 
     static let tool: String = {
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/adb").path
+        if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
         for candidate in ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "/usr/bin/adb"]
         where FileManager.default.isExecutableFile(atPath: candidate) {
             return candidate

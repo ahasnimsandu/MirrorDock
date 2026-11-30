@@ -36,6 +36,8 @@ final class Mirror {
     private var process: Process?
 
     static let executable: String = {
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/scrcpy").path
+        if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
         for candidate in ["/opt/homebrew/bin/scrcpy", "/usr/local/bin/scrcpy"]
         where FileManager.default.isExecutableFile(atPath: candidate) {
             return candidate
@@ -91,6 +93,11 @@ final class Mirror {
             .reduce(into: [String]()) { paths, path in
                 if !paths.contains(path) { paths.append(path) }
             }.joined(separator: ":")
+        let bundledServer = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/share/scrcpy/scrcpy-server").path
+        if FileManager.default.isReadableFile(atPath: bundledServer) {
+            environment["SCRCPY_SERVER_PATH"] = bundledServer
+        }
         p.environment = environment
         let pipe = Pipe()
         p.standardOutput = pipe

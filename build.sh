@@ -9,7 +9,7 @@ APP="$ROOT/MirrorDock.app"
 BIN="$APP/Contents/MacOS/MirrorDock"
 SDK="$(xcrun --show-sdk-path)"
 
-echo "[1/3] compile"
+echo "[1/4] compile"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O \
@@ -22,7 +22,35 @@ swiftc -O \
   Sources/MirrorDock/main.swift \
   -o "$BIN"
 
-echo "[2/3] Info.plist"
+echo "[2/4] bundle Android tools"
+mkdir -p "$APP/Contents/Helpers"
+cp -L "$(command -v adb)" "$APP/Contents/Helpers/adb"
+cp -L "$(command -v scrcpy)" "$APP/Contents/Helpers/scrcpy"
+mkdir -p "$APP/Contents/Helpers/share/scrcpy" "$APP/Contents/Frameworks"
+cp "$(brew --prefix scrcpy)/share/scrcpy/scrcpy-server" "$APP/Contents/Helpers/share/scrcpy/scrcpy-server"
+
+frameworks="$APP/Contents/Frameworks"
+queue=("$APP/Contents/Helpers/scrcpy")
+while ((${#queue[@]})); do
+  binary="${queue[0]}"
+  queue=("${queue[@]:1}")
+  while IFS= read -r dependency; do
+    [[ "$dependency" == /usr/lib/* || "$dependency" == /System/Library/* ]] && continue
+    [[ -f "$dependency" ]] || continue
+    name="$(basename "$dependency")"
+    target="$frameworks/$name"
+    if [[ ! -e "$target" ]]; then
+      cp -L "$dependency" "$target"
+      chmod u+w "$target"
+      install_name_tool -id "@rpath/$name" "$target"
+      queue+=("$target")
+    fi
+    install_name_tool -change "$dependency" "@rpath/$name" "$binary"
+  done < <(otool -L "$binary" | tail -n +2 | sed -E 's/^[[:space:]]*([^[:space:]]+).*/\1/')
+done
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/Helpers/scrcpy" 2>/dev/null || true
+
+echo "[3/4] Info.plist"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -33,8 +61,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>app.mirrordock</string>
     <key>CFBundleExecutable</key><string>MirrorDock</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.4.0</string>
-    <key>CFBundleVersion</key><string>6</string>
+    <key>CFBundleShortVersionString</key><string>1.5.0</string>
+    <key>CFBundleVersion</key><string>7</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
@@ -42,7 +70,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "[3/3] ad-hoc sign"
+echo "[4/4] ad-hoc sign"
 codesign --force --sign - "$APP" >/dev/null 2>&1 || echo "  (codesign skipped)"
 
 echo
