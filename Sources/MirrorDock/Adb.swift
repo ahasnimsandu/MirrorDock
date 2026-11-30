@@ -231,7 +231,7 @@ enum Adb {
     static func discover() -> [MdnsService] {
         var found: [MdnsService] = []
         for line in run(["mdns", "services"]).out.split(separator: "\n") {
-            let parts = line.split(separator: "\t").map(String.init)
+            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
             guard parts.count >= 3 else { continue }
             found.append(MdnsService(name: parts[0], kind: parts[1], address: parts[2]))
         }
