@@ -288,10 +288,10 @@ final class MainController: NSObject {
         findButton.bezelStyle = .rounded
         findButton.contentTintColor = .controlAccentColor
 
-        let note = label("On Android, enable Developer options → Wireless debugging. Allow Local Network access if macOS asks.",
+        let note = label("Remote access uses a private VPN between the phone and Mac, then the phone's VPN IP.",
                          .caption2, color: .tertiaryLabelColor)
 
-        addressField.placeholderString = "192.168.1.7:5555"
+        addressField.placeholderString = "phone IP:port (LAN or VPN)"
         addressField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         pairField.placeholderString = "ip:pairing-port"
         pairField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -313,12 +313,16 @@ final class MainController: NSObject {
         let row3 = hstack([pair, pairField, codeField,
                            label("Wireless debugging · Pair with code",
                                  .caption2, color: .tertiaryLabelColor)], spacing: 6)
+        let remoteGuide = NSButton(title: "Set up remote access…", target: self,
+                                   action: #selector(showRemoteGuide))
+        remoteGuide.bezelStyle = .inline
+        remoteGuide.controlSize = .small
 
         addressField.widthAnchor.constraint(equalToConstant: 152).isActive = true
         pairField.widthAnchor.constraint(equalToConstant: 132).isActive = true
         codeField.widthAnchor.constraint(equalToConstant: 82).isActive = true
 
-        return card(vstack([sectionTitle("Wireless"), row1, note, row2, row3], spacing: 8))
+        return card(vstack([sectionTitle("Wireless & remote"), row1, note, row2, row3, remoteGuide], spacing: 8))
     }
 
     private func mirrorCard() -> NSView {
@@ -721,6 +725,14 @@ final class MainController: NSObject {
                 self?.monitor.refresh()
             }
         }
+    }
+
+    @objc private func showRemoteGuide() {
+        let alert = NSAlert()
+        alert.messageText = "Mirror your phone remotely"
+        alert.informativeText = "A secure private VPN must connect both devices; MirrorDock alone cannot reach a phone behind another network. Install Tailscale on the Mac and Android phone and sign into the same tailnet.\n\nOne-time setup near the phone:\n1. Connect by USB and approve ADB on Android.\n2. Tap Enable over Wi-Fi in MirrorDock.\n3. Connect both devices to Tailscale.\n4. Enter the phone's Tailscale IP with :5555 in the address field and tap Connect.\n\nKeep Tailscale running on Android. Never expose ADB port 5555 to the public internet."
+        alert.addButton(withTitle: "Got it")
+        alert.runModal()
     }
 
     @objc private func backToUsb() {

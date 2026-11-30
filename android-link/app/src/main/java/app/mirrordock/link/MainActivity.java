@@ -40,6 +40,7 @@ import java.util.Collections;
 public class MainActivity extends Activity {
 
     private TextView ipValue;
+    private TextView vpnIpValue;
     private TextView portValue;
     private TextView stateValue;
 
@@ -127,6 +128,11 @@ public class MainActivity extends Activity {
         portValue = text("", 13, dim, false);
         conn.addView(portValue);
 
+        conn.addView(text("PRIVATE VPN ADDRESS", 11, dim, true));
+        vpnIpValue = text("Not connected to a VPN", 15, bright, true);
+        vpnIpValue.setPadding(0, dp(4), 0, 0);
+        conn.addView(vpnIpValue);
+
         stateValue = text("", 13, dim, false);
         stateValue.setPadding(0, dp(6), 0, 0);
         conn.addView(stateValue);
@@ -134,6 +140,7 @@ public class MainActivity extends Activity {
 
         // Actions
         root.addView(button("Copy address", v -> copyAddress()));
+        root.addView(button("Copy private VPN address", v -> copyVpnAddress()));
         root.addView(button("Open Wireless debugging", v -> openWirelessDebugging()));
         root.addView(button("Refresh", v -> refresh()));
 
@@ -144,15 +151,19 @@ public class MainActivity extends Activity {
         helpTitle.setLetterSpacing(0.12f);
         help.addView(helpTitle);
         help.addView(text(
-                "1. Plug the phone into the Mac once and press “Enable over Wi-Fi” in MirrorDock. "
-                        + "That is all it needs — the phone keeps serving ADB on port 5555.\n\n"
+                "Local: plug the phone into the Mac once and press “Enable over Wi-Fi” in MirrorDock. "
+                        + "No phone app is required for local mirroring.\n\n"
                         + "2. Unplug. The Mac finds the phone on the network by itself.\n\n"
                         + "3. After a reboot the phone forgets the port. Turn on Wireless debugging "
                         + "below and the Mac will find that instead — a pairing code is only "
                         + "needed the first time.\n\n"
                         + "Android does not allow an ordinary app to switch Wireless debugging on "
                         + "by itself, so this button opens the exact screen. That is a platform "
-                        + "restriction, not a missing feature.", 13, dim, false));
+                        + "restriction, not a missing feature.\n\n"
+                        + "Remote: install Tailscale on both devices and sign into the same private network. "
+                        + "Enable ADB over TCP from MirrorDock while USB-connected, then copy this phone’s "
+                        + "Tailscale IP and connect to IP:5555 on the Mac. Keep the VPN connected and never "
+                        + "publish port 5555 to the internet.", 13, dim, false));
         root.addView(card(help));
 
         root.addView(text("MirrorDock Link 1.0 · MIT", 11, Color.parseColor("#5A6272"), false));
@@ -173,6 +184,18 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("adb address", value));
         toast("Copied " + value);
+    }
+
+    private void copyVpnAddress() {
+        String ip = vpnIp();
+        if (ip == null) {
+            toast("Connect the phone to Tailscale first.");
+            return;
+        }
+        String value = ip + ":5555";
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("private VPN ADB address", value));
+        toast("Copied private address " + value);
     }
 
     private void openWirelessDebugging() {
@@ -208,6 +231,8 @@ public class MainActivity extends Activity {
 
         ipValue.setText(ip == null ? "No Wi-Fi" : ip);
         portValue.setText(ip == null ? "" : ip + ":5555");
+        String vpn = vpnIp();
+        vpnIpValue.setText(vpn == null ? "Not connected to a VPN" : vpn + ":5555");
 
         if (port != null && !port.isEmpty() && !"0".equals(port)) {
             stateValue.setText("ADB over Wi-Fi is listening on port " + port);
@@ -216,6 +241,25 @@ public class MainActivity extends Activity {
             stateValue.setText("Not serving over Wi-Fi yet — run “Enable over Wi-Fi” in MirrorDock once.");
             stateValue.setTextColor(Color.parseColor("#F59E0B"));
         }
+    }
+
+    private String vpnIp() {
+        try {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (ni.isLoopback() || !ni.isUp()) continue;
+                for (InetAddress address : Collections.list(ni.getInetAddresses())) {
+                    if (!(address instanceof Inet4Address)) continue;
+                    String ip = address.getHostAddress();
+                    String[] octets = ip.split("\\.");
+                    if (octets.length != 4) continue;
+                    int first = Integer.parseInt(octets[0]);
+                    int second = Integer.parseInt(octets[1]);
+                    if (first == 100 && second >= 64 && second <= 127) return ip;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private String localIp() {
