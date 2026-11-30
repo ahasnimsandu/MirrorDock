@@ -447,9 +447,15 @@ final class MainController: NSObject {
             d.set(false, forKey: "fitFrame")
             d.set(2, forKey: "settingsVersion")
         }
+        // Audio forwarding now uses scrcpy's default source, which works on the
+        // connected Android 11 device. Enable it for existing installs once.
+        if d.integer(forKey: "settingsVersion") < 3 {
+            d.set(true, forKey: "audio")
+            d.set(3, forKey: "settingsVersion")
+        }
         fitSwitch.state = (d.object(forKey: "fitFrame") as? Bool ?? false) ? .on : .off
         screenOffSwitch.state = (d.object(forKey: "turnScreenOff") as? Bool ?? true) ? .on : .off
-        audioSwitch.state = (d.object(forKey: "audio") as? Bool ?? false) ? .on : .off
+        audioSwitch.state = (d.object(forKey: "audio") as? Bool ?? true) ? .on : .off
         awakeSwitch.state = (d.object(forKey: "stayAwake") as? Bool ?? true) ? .on : .off
         onTopSwitch.state = (d.object(forKey: "alwaysOnTop") as? Bool ?? false) ? .on : .off
     }

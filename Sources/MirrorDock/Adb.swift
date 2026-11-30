@@ -208,7 +208,20 @@ enum Adb {
     static func connect(_ hostPort: String) -> String {
         // adb exits immediately; give adbd a moment to come back up after tcpip mode.
         Thread.sleep(forTimeInterval: 1.2)
-        return run(["connect", hostPort]).combined
+        let first = run(["connect", hostPort])
+        let firstMessage = first.combined
+        // A stale adb server can retain broken network transports and report
+        // "No route to host" even when the Mac and phone are on the same LAN.
+        // Restart the server once, then retry the requested address.
+        if firstMessage.localizedCaseInsensitiveContains("no route to host") {
+            _ = run(["kill-server"])
+            _ = run(["start-server"])
+            Thread.sleep(forTimeInterval: 0.5)
+            let retry = run(["connect", hostPort])
+            let retryMessage = retry.combined
+            return retryMessage.isEmpty ? firstMessage : retryMessage
+        }
+        return firstMessage
     }
 
     static func pair(_ hostPort: String, code: String) -> String {

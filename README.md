@@ -17,13 +17,10 @@ Nothing is installed on the phone. No root, no bootloader unlock, no patched app
 
 ## Install
 
-```bash
-brew install scrcpy android-platform-tools  # scrcpy and adb
-```
-
-Then grab the app from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
-unzip it, and drag it to Applications. Because the build is ad-hoc signed, macOS may
-quarantine it:
+Download the latest **macOS arm64 DMG** from
+[Releases](https://github.com/ahasnimsandu/MirrorDock/releases), open it, and drag
+MirrorDock to Applications. The DMG includes ADB and scrcpy; Homebrew is not required.
+Because the build is ad-hoc signed, macOS may quarantine it:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/MirrorDock.app
@@ -52,6 +49,10 @@ it asks adb's mDNS backend what's on the network, so there is no IP to type:
 $ adb mdns services
 adb-R58M66S6QHX   _adb._tcp   192.168.8.160:5555
 ```
+
+If the first wireless connection fails with a stale ADB transport, MirrorDock restarts its
+ADB server and retries automatically. The Mac and phone must still be on a network that
+allows devices to communicate with each other; guest Wi-Fi may block peer connections.
 
 ### If the phone was never paired, or after a reboot
 
@@ -129,8 +130,13 @@ once.
 **Does it need anything installed on the phone?** No. ADB plus scrcpy's server, which scrcpy
 pushes and removes automatically. `MirrorDockLink.apk` is a convenience, not a requirement.
 
-**Audio?** Off by default. Audio forwarding fails on some devices including the SM-A205F, so
-MirrorDock leaves it off. You can enable it under Quality.
+**Audio?** Forwarding is enabled by default. MirrorDock uses scrcpy's default audio source;
+the explicit `playback` source is not supported by scrcpy on Android 11, including the
+SM-A205F. You can turn forwarding off under Quality.
+
+**Can Android apps use the Mac camera or microphone?** No. MirrorDock streams the Android
+screen to the Mac; it does not expose Mac peripherals as Android hardware. Android apps
+continue to use the phone's own camera and microphone.
 
 **Why scrcpy instead of custom capture?** The built-in tools are unusable for live video —
 `screenrecord` buffers and stalls a fixed ~36.6 s before flushing anything, and `screencap`

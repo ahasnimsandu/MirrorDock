@@ -125,8 +125,10 @@ flowing, which saves a lot of battery on long sessions. It is verified to keep s
 motion produced ~966 KB of frames in a few seconds versus ~38 KB for a static screen, so the
 stream is live rather than a frozen last frame.
 
-**Forward audio** is off by default because audio forwarding fails on several devices,
-including the SM-A205F (the encoder stack trace is visible in the Output card if you try).
+**Forward audio** is on by default. MirrorDock uses scrcpy's default audio source. Do not
+force the `playback` source on Android 11: scrcpy reports that source unsupported before
+Android 13. Android apps continue to use the phone's camera and microphone; MirrorDock does
+not make Mac peripherals available to Android.
 
 ---
 
