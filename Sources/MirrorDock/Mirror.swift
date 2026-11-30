@@ -31,9 +31,10 @@ struct MirrorOptions {
 final class Mirror {
 
     var onLog: ((String) -> Void)?
-    var onExit: (() -> Void)?
+    var onExit: ((Bool) -> Void)?
     private(set) var isRunning = false
     private var process: Process?
+    private var intentionalStops = Set<ObjectIdentifier>()
 
     static let executable: String = {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/scrcpy").path
@@ -110,11 +111,13 @@ final class Mirror {
             DispatchQueue.main.async { self?.onLog?(text) }
         }
 
+        let processID = ObjectIdentifier(p)
         p.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
+                let intentional = self?.intentionalStops.remove(processID) != nil
                 self?.isRunning = false
                 pipe.fileHandleForReading.readabilityHandler = nil
-                self?.onExit?()
+                self?.onExit?(intentional)
             }
         }
 
@@ -130,6 +133,7 @@ final class Mirror {
     }
 
     func stop() {
+        if let process { intentionalStops.insert(ObjectIdentifier(process)) }
         process?.terminate()
         process = nil
         isRunning = false

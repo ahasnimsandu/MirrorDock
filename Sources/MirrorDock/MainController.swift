@@ -74,6 +74,9 @@ final class MainController: NSObject {
 
     private var devices: [Device] = []
     private var device: Device?
+    private var activeSerial: String?
+    private var isFailingOver = false
+    private var isPreparingMirror = false
     /// The frame the running mirror was launched with, so moves can be detected.
     private var lastFrame: MirrorFrame?
     private var refitWork: DispatchWorkItem?
@@ -108,9 +111,11 @@ final class MainController: NSObject {
         monitor.onChange = { [weak self] list, status in self?.refreshDevices(list, status: status) }
         refreshDevices(nil)
         mirror.onLog = { [weak self] text in self?.appendLog(text) }
-        mirror.onExit = { [weak self] in
-            self?.appendLog("\n[mirror stopped]\n")
-            self?.updateButtons()
+        mirror.onExit = { [weak self] intentional in
+            guard let self else { return }
+            self.appendLog("\n[mirror stopped]\n")
+            if !intentional { self.failoverToWiFiIfAvailable() }
+            self.updateButtons()
         }
         Adb.startDiscovery()
 
@@ -498,7 +503,7 @@ final class MainController: NSObject {
 
     private func updateButtons() {
         let hasDevice = device != nil
-        startButton.isEnabled = hasDevice && !mirror.isRunning
+        startButton.isEnabled = hasDevice && !mirror.isRunning && !isFailingOver && !isPreparingMirror
         stopButton.isEnabled = mirror.isRunning
         fitButton.isEnabled = hasDevice
         for b in quickButtons { b.isEnabled = hasDevice }
@@ -558,6 +563,50 @@ final class MainController: NSObject {
 
     @objc private func startMirror() {
         guard let d = device else { return }
+        guard !d.isWireless else {
+            launchMirror(for: d)
+            return
+        }
+        isPreparingMirror = true
+        updateButtons()
+        appendLog("Preparing Wi-Fi fallback (ADB over Wi-Fi uses an unencrypted port; use a trusted private network)...\n")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let existingWireless = Adb.attachedSerials()
+                .filter { $0.contains(":") }
+                .compactMap { Adb.info($0) }
+                .first(where: { $0.model == d.model })
+            var fallbackMessage = ""
+            if let existingWireless {
+                fallbackMessage = "Wi-Fi fallback already connected at \(existingWireless.serial)."
+            } else {
+                if !Adb.isWifiOn(d.serial) {
+                    _ = Adb.run(["-s", d.serial, "shell", "svc", "wifi", "enable"])
+                    for _ in 0..<8 {
+                        if Adb.wifiAddress(d.serial) != nil { break }
+                        Thread.sleep(forTimeInterval: 0.75)
+                    }
+                }
+                if let ip = Adb.wifiAddress(d.serial) {
+                    let tcpPort = Adb.run(["-s", d.serial, "shell", "getprop", "service.adb.tcp.port"])
+                        .out.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if tcpPort != "5555" { _ = Adb.enableTcpip(d.serial, port: 5555) }
+                    fallbackMessage = Adb.connect("\(ip):5555")
+                } else {
+                    fallbackMessage = "No Wi-Fi address; USB mirroring will start without a wireless fallback."
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isPreparingMirror = false
+                self.appendLog("Wi-Fi fallback: \(fallbackMessage)\n")
+                self.launchMirror(for: d)
+            }
+        }
+    }
+
+    private func launchMirror(for d: Device) {
+        activeSerial = d.serial
+        isFailingOver = false
         let frame = options.frame
         appendLog("--- \(d.model) over \(d.transport) ---\n")
         if let frame {
@@ -597,6 +646,8 @@ final class MainController: NSObject {
     }
 
     @objc private func stopMirror() {
+        isFailingOver = false
+        isPreparingMirror = false
         mirror.stop()
         updateButtons()
     }
@@ -608,6 +659,38 @@ final class MainController: NSObject {
             guard let self else { return }
             self.mirror.start(serial: d.serial, model: d.model, options: self.options)
             self.updateButtons()
+        }
+    }
+
+    /// If a USB scrcpy session dies while this same phone is already connected over
+    /// ADB/Wi-Fi, continue the mirror over that transport without user action.
+    private func failoverToWiFiIfAvailable() {
+        guard let lostSerial = activeSerial, !lostSerial.contains(":"), !isFailingOver else { return }
+        let expectedModel = devices.first(where: { $0.serial == lostSerial })?.model ?? stageTitle.stringValue
+        isFailingOver = true
+        updateButtons()
+        appendLog("USB mirror ended; checking for the phone's Wi-Fi connection...\n")
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let wireless = Adb.attachedSerials()
+                .filter { $0.contains(":") }
+                .compactMap { Adb.info($0) }
+            let candidate = wireless.first(where: { $0.model == expectedModel })
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isFailingOver = false
+                guard let candidate, self.activeSerial == lostSerial else {
+                    self.appendLog("Wi-Fi fallback unavailable. Enable Wi-Fi ADB before unplugging USB.\n")
+                    self.updateButtons()
+                    return
+                }
+                self.device = candidate
+                self.activeSerial = candidate.serial
+                self.apply(candidate)
+                self.appendLog("Continuing over Wi-Fi at \(candidate.serial).\n")
+                self.mirror.start(serial: candidate.serial, model: candidate.model, options: self.options)
+                self.updateButtons()
+            }
         }
     }
 

@@ -41,8 +41,10 @@ Requires macOS 13 or newer.
 
 ### Then go cable-free (one time, over USB)
 
-Press **Enable over Wi-Fi**. That runs `adb tcpip 5555`, and from then on the phone serves
-ADB over your network. Unplug the cable. **Find phone over Wi-Fi** reconnects by itself —
+Press **Enable over Wi-Fi**, or simply start a USB mirror: MirrorDock prepares ADB over
+Wi-Fi as a fallback. The phone serves ADB on port 5555. If the USB mirror drops while the
+wireless ADB link is already connected, MirrorDock continues over Wi-Fi automatically.
+**Find phone over Wi-Fi** reconnects by itself —
 it asks adb's mDNS backend what's on the network, so there is no IP to type:
 
 ```
@@ -53,6 +55,8 @@ adb-R58M66S6QHX   _adb._tcp   192.168.8.160:5555
 If the first wireless connection fails with a stale ADB transport, MirrorDock restarts its
 ADB server and retries automatically. The Mac and phone must still be on a network that
 allows devices to communicate with each other; guest Wi-Fi may block peer connections.
+ADB over Wi-Fi on port 5555 is unencrypted. Use a trusted private network and press
+**Back to USB** when finished.
 
 ### If the phone was never paired, or after a reboot
 
