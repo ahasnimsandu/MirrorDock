@@ -5,7 +5,7 @@ final class Card: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 16
         layer?.borderWidth = 1
         updateColors()
     }
@@ -19,8 +19,8 @@ final class Card: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.55).cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
+            layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.72).cgColor
+            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.32).cgColor
         }
     }
 }
@@ -98,10 +98,10 @@ final class MainController: NSObject {
         split.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(split)
         NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            split.topAnchor.constraint(equalTo: view.topAnchor),
-            split.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            split.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            split.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            split.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
+            split.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18)
         ])
 
         loadStoredSettings()
@@ -218,7 +218,7 @@ final class MainController: NSObject {
         hint.lineBreakMode = .byWordWrapping
         hint.maximumNumberOfLines = 2
 
-        let column = vstack([stage, footer, hint], spacing: 8)
+        let column = vstack([stage, footer, hint], spacing: 12)
         column.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
@@ -234,12 +234,14 @@ final class MainController: NSObject {
         holder.addSubview(column)
         NSLayoutConstraint.activate([
             column.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-            column.topAnchor.constraint(equalTo: holder.topAnchor, constant: 22),
-            column.bottomAnchor.constraint(lessThanOrEqualTo: holder.bottomAnchor, constant: -16),
-            column.widthAnchor.constraint(equalToConstant: 280),
-            holder.widthAnchor.constraint(equalToConstant: 328)
+            column.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 24),
+            column.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -24),
+            column.widthAnchor.constraint(lessThanOrEqualToConstant: 410),
+            holder.widthAnchor.constraint(greaterThanOrEqualToConstant: 460)
         ])
-        stage.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        stage.widthAnchor.constraint(lessThanOrEqualToConstant: 360).isActive = true
+        stage.widthAnchor.constraint(greaterThanOrEqualToConstant: 250).isActive = true
         stage.aspectConstraint().isActive = true
         return holder
     }
@@ -256,8 +258,8 @@ final class MainController: NSObject {
         let doc = FlippedStackView()
         doc.orientation = .vertical
         doc.alignment = .leading
-        doc.spacing = 12
-        doc.edgeInsets = NSEdgeInsets(top: 20, left: 18, bottom: 20, right: 18)
+        doc.spacing = 14
+        doc.edgeInsets = NSEdgeInsets(top: 10, left: 22, bottom: 10, right: 22)
         doc.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = doc
 
@@ -275,17 +277,18 @@ final class MainController: NSObject {
     }
 
     private func headerCard() -> NSView {
-        let title = label("MirrorDock", .title2, weight: .bold)
-        let sub = label("Android on your Mac, over USB or Wi-Fi", .caption1, color: .secondaryLabelColor)
-        return card(vstack([title, sub], spacing: 2))
+        let title = label("Your phone, on Mac.", .title1, weight: .bold)
+        let sub = label("A private, low-latency screen share over USB or Wi-Fi.", .subheadline,
+                        color: .secondaryLabelColor)
+        return card(vstack([title, sub], spacing: 5))
     }
 
     private func connectionCard() -> NSView {
-        let findButton = NSButton(title: "Find phone over Wi-Fi", target: self, action: #selector(findWireless))
+        let findButton = NSButton(title: "Connect over Wi-Fi", target: self, action: #selector(findWireless))
         findButton.bezelStyle = .rounded
         findButton.contentTintColor = .controlAccentColor
 
-        let note = label("Finds the phone through mDNS — no cable, no typing an IP.",
+        let note = label("Your phone and Mac must be on the same Wi-Fi network.",
                          .caption2, color: .tertiaryLabelColor)
 
         addressField.placeholderString = "192.168.1.7:5555"
@@ -308,7 +311,7 @@ final class MainController: NSObject {
         let row1 = hstack([findButton, spacer(), usb], spacing: 8)
         let row2 = hstack([enable, addressField, connect], spacing: 8)
         let row3 = hstack([pair, pairField, codeField,
-                           label("from Wireless debugging → Pair with code",
+                           label("Wireless debugging · Pair with code",
                                  .caption2, color: .tertiaryLabelColor)], spacing: 6)
 
         addressField.widthAnchor.constraint(equalToConstant: 152).isActive = true
@@ -322,10 +325,13 @@ final class MainController: NSObject {
         startButton = NSButton(title: "Start mirroring", target: self, action: #selector(startMirror))
         startButton.bezelStyle = .rounded
         startButton.controlSize = .large
+        startButton.contentTintColor = .white
+        startButton.bezelColor = .controlAccentColor
         startButton.keyEquivalent = "\r"
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stopMirror))
         stopButton.bezelStyle = .rounded
         stopButton.controlSize = .large
+        stopButton.hasDestructiveAction = true
         fitButton = NSButton(title: "Re-fit", target: self, action: #selector(refitMirror))
         fitButton.bezelStyle = .rounded
         fitButton.toolTip = "Restart the mirror and place it in the phone frame again"
@@ -334,8 +340,7 @@ final class MainController: NSObject {
         presetControl.target = self
         presetControl.action = #selector(presetChanged)
 
-        let hint = label("Opens as a normal window with a title bar. Tick \u{201C}Pin the mirror to "
-                         + "the phone frame\u{201D} to size it onto the frame.",
+        let hint = label("Your phone opens in its own window. Choose Pin to align it with this preview.",
                          .caption2, color: .tertiaryLabelColor)
 
         let row = hstack([startButton, stopButton, fitButton, spacer(), presetControl], spacing: 8)
@@ -368,9 +373,10 @@ final class MainController: NSObject {
         let grid = NSStackView(views: buttons)
         grid.orientation = .horizontal
         grid.distribution = .fillEqually
-        grid.spacing = 5
+        grid.spacing = 8
+        for control in buttons { control.controlSize = .large }
 
-        let stack = vstack([sectionTitle("Controls"), grid], spacing: 6)
+        let stack = vstack([sectionTitle("Phone controls"), grid], spacing: 10)
         grid.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return card(stack)
     }
@@ -396,7 +402,7 @@ final class MainController: NSObject {
         let row2 = vstack([fitSwitch, screenOffSwitch, onTopSwitch], spacing: 4)
         let row3 = vstack([awakeSwitch, audioSwitch], spacing: 4)
 
-        return card(vstack([sectionTitle("Quality"), row1, row2, row3], spacing: 8))
+        return card(vstack([sectionTitle("More options"), row1, row2, row3], spacing: 10))
     }
 
     private func logCard() -> NSView {

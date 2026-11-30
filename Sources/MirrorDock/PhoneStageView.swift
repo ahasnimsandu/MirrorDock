@@ -10,7 +10,7 @@ final class PhoneStageView: NSView {
     var aspect: CGFloat = 1560.0 / 720.0
 
     /// Fraction of the width used as bezel thickness on every side.
-    private let bezelFraction: CGFloat = 0.030
+    private let bezelFraction: CGFloat = 0.028
 
     override var isFlipped: Bool { false }
 
@@ -27,11 +27,11 @@ final class PhoneStageView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard bounds.width > 8 else { return }
-        let radius = bounds.width * 0.115
+        let radius = bounds.width * 0.105
 
         // Outer bezel: a hair of highlight, then a dark gradient body.
         let bezelPath = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
-        NSColor(white: 1.0, alpha: 0.10).setFill()
+        NSColor(white: 1.0, alpha: 0.16).setFill()
         bezelPath.fill()
 
         let inner = bounds.insetBy(dx: 1.0, dy: 1.0)
@@ -43,7 +43,7 @@ final class PhoneStageView: NSView {
 
         // Screen: near-black so a dark mirror blends into the frame.
         let screenPath = NSBezierPath(roundedRect: screenRect,
-                                      xRadius: radius * 0.78, yRadius: radius * 0.78)
+                                      xRadius: radius * 0.74, yRadius: radius * 0.74)
         NSColor(white: 0.045, alpha: 1.0).setFill()
         screenPath.fill()
 

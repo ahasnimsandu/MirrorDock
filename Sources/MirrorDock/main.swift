@@ -12,14 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.controller = controller
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 880),
+            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 820),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "MirrorDock"
         window.contentView = controller.view
-        window.minSize = NSSize(width: 880, height: 820)
+        window.minSize = NSSize(width: 940, height: 700)
         // Draggable from anywhere, not just the title bar - the mirror is pinned to this
         // window's frame, so moving the window is how you move the device.
         window.isMovableByWindowBackground = true
