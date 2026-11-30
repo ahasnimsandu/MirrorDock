@@ -609,8 +609,12 @@ final class MainController: NSObject {
         for b in wirelessButtons { b.isEnabled = false }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             Adb.startDiscovery()
-            Thread.sleep(forTimeInterval: 1.0)
-            let services = Adb.discover()
+            var services: [Adb.MdnsService] = []
+            for _ in 0..<8 {
+                services = Adb.discover()
+                if services.contains(where: { $0.kind.contains("_adb-tls-connect") }) { break }
+                Thread.sleep(forTimeInterval: 0.75)
+            }
 
             let pairing = services.first { $0.kind.contains("_adb-tls-pairing") }
             let connectable = services.first {
@@ -682,9 +686,21 @@ final class MainController: NSObject {
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let message = Adb.pair(host, code: code)
+            Adb.startDiscovery()
+            Thread.sleep(forTimeInterval: 1.0)
+            let connectService = Adb.discover().first { $0.kind.contains("_adb-tls-connect") }
+            let connection = connectService.map { Adb.connect($0.address) }
             DispatchQueue.main.async {
                 self?.appendLog("\npairing: \(message)\n")
+                if let connectService, let connection {
+                    self?.addressField.stringValue = connectService.address
+                    self?.appendLog("connected \(connectService.address): \(connection)\n")
+                    self?.monitor.refresh()
+                } else {
+                    self?.appendLog("Pairing complete. Tap Find phone over Wi-Fi to connect.\n")
+                }
                 self?.codeField.stringValue = ""
+                self?.updateButtons()
             }
         }
     }
