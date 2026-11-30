@@ -1,5 +1,13 @@
 import Foundation
 
+/// Where the mirror window should sit, in scrcpy's top-left origin screen coordinates.
+struct MirrorFrame {
+    var x: Int
+    var y: Int
+    var width: Int
+    var height: Int
+}
+
 /// Everything the mirror needs, read from stored settings at start time.
 struct MirrorOptions {
     var maxSize: Int
@@ -10,6 +18,8 @@ struct MirrorOptions {
     var alwaysOnTop: Bool
     var fullscreen: Bool
     var stayAwake: Bool
+    /// When set, the mirror opens borderless and fitted to this rectangle (the phone frame).
+    var frame: MirrorFrame?
 }
 
 /// Runs scrcpy and reports its output.
@@ -37,6 +47,9 @@ final class Mirror {
         FileManager.default.isExecutableFile(atPath: executable)
     }
 
+    /// True when the mirror is running in fitted (borderless, phone-frame) mode.
+    private(set) var fitted = false
+
     func start(serial: String, model: String, options: MirrorOptions) {
         guard !isRunning else { return }
         guard Mirror.isInstalled else {
@@ -54,8 +67,19 @@ final class Mirror {
         if !options.audio { args.append("--no-audio") }
         if options.turnScreenOff { args.append("--turn-screen-off") }
         if options.alwaysOnTop { args.append("--always-on-top") }
-        if options.fullscreen { args.append("--fullscreen") }
         if options.stayAwake { args.append("--stay-awake") }
+
+        // Fitted mode: a borderless window dropped exactly onto the phone frame.
+        // A fullscreen request and a fitted frame are mutually exclusive.
+        if let frame = options.frame {
+            args.append("--window-borderless")
+            args.append("--window-x"); args.append(String(frame.x))
+            args.append("--window-y"); args.append(String(frame.y))
+            args.append("--window-width"); args.append(String(frame.width))
+            args.append("--window-height"); args.append(String(frame.height))
+        } else if options.fullscreen {
+            args.append("--fullscreen")
+        }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Mirror.executable)
@@ -83,6 +107,7 @@ final class Mirror {
             try p.run()
             process = p
             isRunning = true
+            fitted = options.frame != nil
             onLog?("scrcpy \(args.joined(separator: " "))\n")
         } catch {
             onLog?("Could not start scrcpy: \(error.localizedDescription)\n")

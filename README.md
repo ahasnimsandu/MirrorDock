@@ -58,6 +58,27 @@ On Android 11+ you can instead pair over TLS: enable *Wireless debugging → Pai
 
 > **Security note:** `adb tcpip 5555` leaves an unauthenticated ADB port open on your LAN. Press **Back to USB** when you are done — that closes it and returns adbd to USB mode.
 
+### Cable-free (no USB at all)
+
+**Find phone over Wi-Fi** asks adb's mDNS backend what is on the network, then connects to
+whatever it finds — no cable and no typed IP. On this machine it reports:
+
+```
+adb mdns services
+adb-R58M66S6QHX   _adb._tcp   192.168.8.160:5555
+```
+
+For a phone that has never been paired, or after Wireless debugging is re-enabled, use the
+pairing row with the address and code from *Wireless debugging → Pair device with pairing
+code*. Nothing needs installing on the phone.
+
+### The phone frame
+
+macOS cannot host another process's window inside your own, so the frame does not contain
+the video: scrcpy is launched with `--window-borderless --window-x/y/width/height` computed
+from the frame's screen rectangle, which drops a borderless, phone-proportioned mirror
+exactly onto it. If you move the window afterwards, press **Re-fit**.
+
 ## While mirroring
 
 - **The phone screen turns off by default** (`--turn-screen-off`). Mirroring continues normally; this saves battery and keeps the phone's panel from competing with the window on your Mac. Toggle it off in *Stream quality* if you want the phone lit.

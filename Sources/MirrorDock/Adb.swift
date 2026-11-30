@@ -217,6 +217,30 @@ enum Adb {
         run(["disconnect", hostPort]).combined
     }
 
+    /// A service advertised over mDNS, e.g. "adb-R58M66S6QHX\t_adb._tcp\t192.168.8.160:5555".
+    struct MdnsService {
+        let name: String
+        let kind: String
+        let address: String
+    }
+
+    /// Asks the mDNS backend what ADB services it has seen on the local network.
+    /// This is what lets the app find the phone over Wi-Fi without a cable or a typed IP.
+    static func discover() -> [MdnsService] {
+        var found: [MdnsService] = []
+        for line in run(["mdns", "services"]).out.split(separator: "\n") {
+            let parts = line.split(separator: "\t").map(String.init)
+            guard parts.count >= 3 else { continue }
+            found.append(MdnsService(name: parts[0], kind: parts[1], address: parts[2]))
+        }
+        return found
+    }
+
+    /// Starts the mDNS discovery backend if it has not been used yet this session.
+    static func startDiscovery() {
+        _ = run(["mdns", "check"])
+    }
+
     /// Returns adbd to USB-only mode and closes the wireless link.
     static func backToUsb() -> String {
         run(["usb"]).combined

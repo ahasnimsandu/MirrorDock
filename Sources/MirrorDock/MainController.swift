@@ -5,7 +5,7 @@ final class Card: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = 12
         layer?.borderWidth = 1
         updateColors()
     }
@@ -19,33 +19,35 @@ final class Card: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+            layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.55).cgColor
+            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
         }
     }
 }
 
-final class MainController: NSObject, NSTextFieldDelegate {
+/// A top-aligned stack for use as a scroll view's document view.
+final class FlippedStackView: NSStackView {
+    override var isFlipped: Bool { true }
+}
+
+final class MainController: NSObject {
 
     let view: NSView
 
     private let monitor = DeviceMonitor()
     private let mirror = Mirror()
 
-    // Header
-    private let statusPill = NSTextField(labelWithString: "searching")
+    // Stage
+    private let stage = PhoneStageView()
+    private let stageTitle = NSTextField(labelWithString: "No device")
+    private let stageSubtitle = NSTextField(labelWithString: "Connect a phone to begin")
+    private let statusPill = NSTextField(labelWithString: "OFFLINE")
     private let transportBadge = NSTextField(labelWithString: "")
 
-    // Device
-    private let devicePopup = NSPopUpButton()
-    private let modelLabel = NSTextField(labelWithString: "No device")
-    private let detailLabel = NSTextField(labelWithString: "Plug in the phone with USB debugging enabled.")
-    private let batteryLabel = NSTextField(labelWithString: "")
-    private let dot = NSView()
-
-    // Buttons
+    // Mirror
     private var startButton: NSButton!
     private var stopButton: NSButton!
+    private var fitButton: NSButton!
     private var quickButtons: [NSButton] = []
     private var wirelessButtons: [NSButton] = []
 
@@ -60,18 +62,18 @@ final class MainController: NSObject, NSTextFieldDelegate {
     private let sizePopup = NSPopUpButton()
     private let bitratePopup = NSPopUpButton()
     private let fpsPopup = NSPopUpButton()
-    private let audioSwitch = NSButton(checkboxWithTitle: "Forward audio", target: nil, action: nil)
-    private let screenOffSwitch = NSButton(checkboxWithTitle: "Turn the phone screen off while mirroring",
+    private let fitSwitch = NSButton(checkboxWithTitle: "Fit the mirror into the phone frame",
+                                     target: nil, action: nil)
+    private let screenOffSwitch = NSButton(checkboxWithTitle: "Turn the phone screen off",
                                            target: nil, action: nil)
-    private let onTopSwitch = NSButton(checkboxWithTitle: "Keep the mirror window on top", target: nil, action: nil)
-    private let fullscreenSwitch = NSButton(checkboxWithTitle: "Open the mirror fullscreen", target: nil, action: nil)
-    private let awakeSwitch = NSButton(checkboxWithTitle: "Keep the device awake", target: nil, action: nil)
+    private let audioSwitch = NSButton(checkboxWithTitle: "Forward audio", target: nil, action: nil)
+    private let awakeSwitch = NSButton(checkboxWithTitle: "Keep device awake", target: nil, action: nil)
+    private let onTopSwitch = NSButton(checkboxWithTitle: "Mirror window on top", target: nil, action: nil)
 
     private let logView = NSTextView()
 
     private var devices: [Device] = []
     private var device: Device?
-    private var wirelessTarget: String = ""
 
     private static let sizes = [720, 1024, 1280, 1920]
     private static let bitrates = [4, 8, 16, 24]
@@ -79,51 +81,52 @@ final class MainController: NSObject, NSTextFieldDelegate {
     private static let presets: [(Int, Int, Int)] = [(720, 4, 30), (1024, 8, 60), (1280, 16, 60)]
 
     override init() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 860, height: 840))
+        let backdrop = NSVisualEffectView()
+        backdrop.material = .underWindowBackground
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        view = backdrop
         super.init()
 
-        let root = NSStackView()
-        root.orientation = .vertical
-        root.spacing = 14
-        root.alignment = .leading
-        root.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(root)
+        let split = NSStackView(views: [stageColumn(), separator(), controlsColumn()])
+        split.orientation = .horizontal
+        split.alignment = .top
+        split.spacing = 0
+        split.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(split)
         NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            root.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
-            root.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18)
+            split.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            split.topAnchor.constraint(equalTo: view.topAnchor),
+            split.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        for section in [headerRow(), deviceCard(), mirrorCard(), controlsCard(), wirelessCard(),
-                        qualityCard(), logCard()] {
-            root.addArrangedSubview(section)
-            section.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-        }
-
         loadStoredSettings()
-        wire()
+        monitor.onChange = { [weak self] list, status in self?.refreshDevices(list, status: status) }
         refreshDevices(nil)
         mirror.onLog = { [weak self] text in self?.appendLog(text) }
         mirror.onExit = { [weak self] in
             self?.appendLog("\n[mirror stopped]\n")
             self?.updateButtons()
         }
+        Adb.startDiscovery()
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
+    private func label(_ text: String, _ style: NSFont.TextStyle, weight: NSFont.Weight = .regular,
                        color: NSColor = .labelColor) -> NSTextField {
         let l = NSTextField(labelWithString: text)
-        l.font = .systemFont(ofSize: size, weight: weight)
+        l.font = .preferredFont(forTextStyle: style)
+        if weight != .regular {
+            l.font = .systemFont(ofSize: l.font?.pointSize ?? 13, weight: weight)
+        }
         l.textColor = color
         return l
     }
 
     private func sectionTitle(_ text: String) -> NSTextField {
-        let l = label(text.uppercased(), size: 10, weight: .semibold, color: .tertiaryLabelColor)
-        return l
+        label(text.uppercased(), .caption2, weight: .semibold, color: .tertiaryLabelColor)
     }
 
     private func hstack(_ views: [NSView], spacing: CGFloat = 10) -> NSStackView {
@@ -147,10 +150,10 @@ final class MainController: NSObject, NSTextFieldDelegate {
         content.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(content)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            content.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14)
+            content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            content.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
         ])
         return card
     }
@@ -161,58 +164,143 @@ final class MainController: NSObject, NSTextFieldDelegate {
         return v
     }
 
-    // ------------------------------------------------------------------ cards
+    private func separator() -> NSView {
+        let box = NSBox()
+        box.boxType = .separator
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        return box
+    }
 
-    private func headerRow() -> NSView {
-        let title = label("MirrorDock", size: 13, weight: .semibold)
-        let subtitle = label("Android screen mirroring over USB or Wi-Fi", size: 11, color: .secondaryLabelColor)
+    // ------------------------------------------------------------ left column
 
-        statusPill.font = .systemFont(ofSize: 10, weight: .semibold)
+    private func stageColumn() -> NSView {
+        stage.translatesAutoresizingMaskIntoConstraints = false
+
+        stageTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+        stageTitle.alignment = .center
+        stageTitle.textColor = .white
+        stageSubtitle.font = .systemFont(ofSize: 11)
+        stageSubtitle.alignment = .center
+        stageSubtitle.textColor = NSColor.white.withAlphaComponent(0.55)
+
+        let overlay = vstack([stageTitle, stageSubtitle], spacing: 4)
+        overlay.alignment = .centerX
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        stage.addSubview(overlay)
+
+        statusPill.font = .systemFont(ofSize: 9, weight: .bold)
         statusPill.textColor = .secondaryLabelColor
         statusPill.alignment = .center
         statusPill.wantsLayer = true
         statusPill.layer?.cornerRadius = 8
-        statusPill.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        statusPill.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
         statusPill.translatesAutoresizingMaskIntoConstraints = false
-        statusPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 92).isActive = true
-        statusPill.heightAnchor.constraint(equalToConstant: 18).isActive = true
-
-        return hstack([title, subtitle, spacer(), statusPill])
-    }
-
-    private func deviceCard() -> NSView {
-        modelLabel.font = .systemFont(ofSize: 22, weight: .semibold)
-        detailLabel.font = .systemFont(ofSize: 12)
-        detailLabel.textColor = .secondaryLabelColor
-        batteryLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
-
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
-        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
-        dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
 
         transportBadge.font = .systemFont(ofSize: 10, weight: .medium)
         transportBadge.textColor = .secondaryLabelColor
-        transportBadge.wantsLayer = true
-        transportBadge.layer?.cornerRadius = 6
-        transportBadge.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
         transportBadge.alignment = .center
-        transportBadge.translatesAutoresizingMaskIntoConstraints = false
-        transportBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
-        transportBadge.heightAnchor.constraint(equalToConstant: 16).isActive = true
 
-        devicePopup.isHidden = true
-        devicePopup.target = self
-        devicePopup.action = #selector(devicePicked)
+        let footer = hstack([statusPill, transportBadge, spacer()], spacing: 8)
 
-        let text = vstack([hstack([modelLabel, transportBadge], spacing: 8), detailLabel], spacing: 3)
-        let battery = vstack([batteryLabel, label("battery", size: 9, color: .tertiaryLabelColor)], spacing: 0)
-        battery.alignment = .trailing
+        let column = vstack([stage, footer], spacing: 12)
+        column.translatesAutoresizingMaskIntoConstraints = false
 
-        let top = hstack([dot, text, spacer(), devicePopup, battery], spacing: 10)
-        return card(vstack([sectionTitle("Device"), top], spacing: 8))
+        NSLayoutConstraint.activate([
+            overlay.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+            overlay.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
+            overlay.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor, constant: -30),
+            statusPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 78),
+            statusPill.heightAnchor.constraint(equalToConstant: 16)
+        ])
+
+        let holder = NSView()
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+            column.topAnchor.constraint(equalTo: holder.topAnchor, constant: 22),
+            column.bottomAnchor.constraint(lessThanOrEqualTo: holder.bottomAnchor, constant: -16),
+            column.widthAnchor.constraint(equalToConstant: 280),
+            holder.widthAnchor.constraint(equalToConstant: 328)
+        ])
+        stage.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        stage.aspectConstraint().isActive = true
+        return holder
+    }
+
+    // ----------------------------------------------------------- right column
+
+    private func controlsColumn() -> NSView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.autohidesScrollers = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let doc = FlippedStackView()
+        doc.orientation = .vertical
+        doc.alignment = .leading
+        doc.spacing = 12
+        doc.edgeInsets = NSEdgeInsets(top: 20, left: 18, bottom: 20, right: 18)
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = doc
+
+        doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
+        NSLayoutConstraint.activate([
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor)
+        ])
+
+        for section in [headerCard(), connectionCard(), mirrorCard(), controlsCard(),
+                        qualityCard(), logCard()] {
+            doc.addArrangedSubview(section)
+            section.widthAnchor.constraint(equalTo: doc.widthAnchor, constant: -36).isActive = true
+        }
+        return scroll
+    }
+
+    private func headerCard() -> NSView {
+        let title = label("MirrorDock", .title2, weight: .bold)
+        let sub = label("Android on your Mac, over USB or Wi-Fi", .caption1, color: .secondaryLabelColor)
+        return card(vstack([title, sub], spacing: 2))
+    }
+
+    private func connectionCard() -> NSView {
+        let findButton = NSButton(title: "Find phone over Wi-Fi", target: self, action: #selector(findWireless))
+        findButton.bezelStyle = .rounded
+        findButton.contentTintColor = .controlAccentColor
+
+        let note = label("Finds the phone through mDNS — no cable, no typing an IP.",
+                         .caption2, color: .tertiaryLabelColor)
+
+        addressField.placeholderString = "192.168.1.7:5555"
+        addressField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        pairField.placeholderString = "ip:pairing-port"
+        pairField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        codeField.placeholderString = "code"
+        codeField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+
+        let enable = NSButton(title: "Enable over Wi-Fi", target: self, action: #selector(enableWireless))
+        enable.bezelStyle = .rounded
+        let connect = NSButton(title: "Connect", target: self, action: #selector(connectWireless))
+        connect.bezelStyle = .rounded
+        let pair = NSButton(title: "Pair", target: self, action: #selector(pairDevice))
+        pair.bezelStyle = .rounded
+        let usb = NSButton(title: "Back to USB", target: self, action: #selector(backToUsb))
+        usb.bezelStyle = .rounded
+        wirelessButtons = [enable, pair, connect, usb]
+
+        let row1 = hstack([findButton, spacer(), usb], spacing: 8)
+        let row2 = hstack([enable, addressField, connect], spacing: 8)
+        let row3 = hstack([pair, pairField, codeField,
+                           label("from Wireless debugging → Pair with code",
+                                 .caption2, color: .tertiaryLabelColor)], spacing: 6)
+
+        addressField.widthAnchor.constraint(equalToConstant: 152).isActive = true
+        pairField.widthAnchor.constraint(equalToConstant: 132).isActive = true
+        codeField.widthAnchor.constraint(equalToConstant: 82).isActive = true
+
+        return card(vstack([sectionTitle("Wireless"), row1, note, row2, row3], spacing: 8))
     }
 
     private func mirrorCard() -> NSView {
@@ -223,16 +311,19 @@ final class MainController: NSObject, NSTextFieldDelegate {
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stopMirror))
         stopButton.bezelStyle = .rounded
         stopButton.controlSize = .large
+        fitButton = NSButton(title: "Re-fit", target: self, action: #selector(refitMirror))
+        fitButton.bezelStyle = .rounded
+        fitButton.toolTip = "Restart the mirror and place it in the phone frame again"
 
         presetControl.selectedSegment = 1
         presetControl.target = self
         presetControl.action = #selector(presetChanged)
 
-        let hint = label("The screen opens in its own window — click, drag and type there to control the phone.",
-                         size: 11, color: .secondaryLabelColor)
+        let hint = label("The mirror opens borderless, dropped onto the phone frame on the left.",
+                         .caption2, color: .tertiaryLabelColor)
 
-        let top = hstack([startButton, stopButton, spacer(), presetControl], spacing: 10)
-        return card(vstack([sectionTitle("Mirror"), top, hint], spacing: 10))
+        let row = hstack([startButton, stopButton, fitButton, spacer(), presetControl], spacing: 8)
+        return card(vstack([sectionTitle("Mirror"), row, hint], spacing: 8))
     }
 
     private func controlsCard() -> NSView {
@@ -240,7 +331,6 @@ final class MainController: NSObject, NSTextFieldDelegate {
             let b = NSButton(title: name, target: self, action: action)
             b.bezelStyle = .rounded
             b.imagePosition = .imageAbove
-            b.imageScaling = .scaleProportionallyDown
             if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
                 b.image = img
             }
@@ -262,49 +352,11 @@ final class MainController: NSObject, NSTextFieldDelegate {
         let grid = NSStackView(views: buttons)
         grid.orientation = .horizontal
         grid.distribution = .fillEqually
-        grid.spacing = 6
+        grid.spacing = 5
 
-        let stack = vstack([sectionTitle("Controls"), grid], spacing: 8)
+        let stack = vstack([sectionTitle("Controls"), grid], spacing: 6)
         grid.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return card(stack)
-    }
-
-    private func wirelessCard() -> NSView {
-        addressField.placeholderString = "192.168.1.7:5555"
-        addressField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        addressField.widthAnchor.constraint(equalToConstant: 168).isActive = true
-
-        pairField.placeholderString = "ip:pairing-port"
-        pairField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        pairField.widthAnchor.constraint(equalToConstant: 150).isActive = true
-
-        codeField.placeholderString = "6-digit code"
-        codeField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        codeField.widthAnchor.constraint(equalToConstant: 96).isActive = true
-
-        let enable = NSButton(title: "Enable over Wi-Fi", target: self, action: #selector(enableWireless))
-        enable.bezelStyle = .rounded
-        let pair = NSButton(title: "Pair", target: self, action: #selector(pairDevice))
-        pair.bezelStyle = .rounded
-        let connect = NSButton(title: "Connect", target: self, action: #selector(connectWireless))
-        connect.bezelStyle = .rounded
-        let disconnect = NSButton(title: "Back to USB", target: self, action: #selector(backToUsb))
-        disconnect.bezelStyle = .rounded
-        wirelessButtons = [enable, pair, connect, disconnect]
-
-        let line1 = hstack([enable, label("then", size: 11, color: .tertiaryLabelColor),
-                            addressField, connect, disconnect], spacing: 8)
-        let line2 = hstack([pair, pairField, codeField,
-                            label("Android 11+ shows these under Wireless debugging \u{2192} Pair with code",
-                                  size: 11, color: .tertiaryLabelColor)], spacing: 8)
-
-        let note = label("The phone and this Mac must share a Wi-Fi network. Enabling Wi-Fi debugging leaves port 5555 open on your LAN until you press Back to USB.",
-                         size: 11, color: .secondaryLabelColor)
-        note.lineBreakMode = .byWordWrapping
-        note.maximumNumberOfLines = 2
-        note.preferredMaxLayoutWidth = 790
-
-        return card(vstack([sectionTitle("Wireless"), line1, line2, note], spacing: 8))
     }
 
     private func qualityCard() -> NSView {
@@ -314,29 +366,27 @@ final class MainController: NSObject, NSTextFieldDelegate {
         for p in [sizePopup, bitratePopup, fpsPopup] {
             p.target = self
             p.action = #selector(qualityChanged)
+            p.controlSize = .small
         }
-        for s in [audioSwitch, screenOffSwitch, onTopSwitch, fullscreenSwitch, awakeSwitch] {
+        for s in [fitSwitch, screenOffSwitch, audioSwitch, awakeSwitch, onTopSwitch] {
             s.target = self
             s.action = #selector(qualityChanged)
-            s.font = .systemFont(ofSize: 12)
+            s.font = .systemFont(ofSize: 11)
         }
 
-        let row1 = hstack([label("Max size", size: 11, color: .tertiaryLabelColor), sizePopup,
-                           label("Bitrate", size: 11, color: .tertiaryLabelColor), bitratePopup,
-                           label("FPS", size: 11, color: .tertiaryLabelColor), fpsPopup], spacing: 6)
-        let row2 = hstack([screenOffSwitch, onTopSwitch], spacing: 14)
-        let row3 = hstack([awakeSwitch, fullscreenSwitch, audioSwitch], spacing: 14)
+        let row1 = hstack([label("Max size", .caption2, color: .tertiaryLabelColor), sizePopup,
+                           label("Bitrate", .caption2, color: .tertiaryLabelColor), bitratePopup,
+                           label("FPS", .caption2, color: .tertiaryLabelColor), fpsPopup], spacing: 5)
+        let row2 = vstack([fitSwitch, screenOffSwitch, onTopSwitch], spacing: 4)
+        let row3 = vstack([awakeSwitch, audioSwitch], spacing: 4)
 
-        let note = label("Quality changes apply the next time you start mirroring.",
-                         size: 11, color: .tertiaryLabelColor)
-
-        return card(vstack([sectionTitle("Stream quality"), row1, row2, row3, note], spacing: 8))
+        return card(vstack([sectionTitle("Quality"), row1, row2, row3], spacing: 8))
     }
 
     private func logCard() -> NSView {
         logView.isEditable = false
         logView.drawsBackground = false
-        logView.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        logView.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
         logView.textColor = .secondaryLabelColor
         logView.string = "Ready."
 
@@ -345,9 +395,9 @@ final class MainController: NSObject, NSTextFieldDelegate {
         scroll.drawsBackground = false
         scroll.documentView = logView
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.heightAnchor.constraint(equalToConstant: 96).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 84).isActive = true
 
-        let stack = vstack([sectionTitle("Output"), scroll], spacing: 6)
+        let stack = vstack([sectionTitle("Output"), scroll], spacing: 5)
         scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return card(stack)
     }
@@ -362,25 +412,14 @@ final class MainController: NSObject, NSTextFieldDelegate {
         sizePopup.selectItem(at: Self.sizes.firstIndex(of: size) ?? 1)
         bitratePopup.selectItem(at: Self.bitrates.firstIndex(of: bitrate) ?? 1)
         fpsPopup.selectItem(at: Self.fpsValues.firstIndex(of: fps) ?? 1)
-        if let idx = Self.presets.firstIndex(where: { $0 == (size, bitrate, fps) }) {
-            presetControl.selectedSegment = idx
-        } else {
-            presetControl.selectedSegment = -1
-        }
+        presetControl.selectedSegment =
+            Self.presets.firstIndex(where: { $0 == (size, bitrate, fps) }) ?? -1
 
-        // The screen goes dark by default: mirroring with the panel off saves battery
-        // and stops the phone's own display competing for your attention.
+        fitSwitch.state = (d.object(forKey: "fitFrame") as? Bool ?? true) ? .on : .off
         screenOffSwitch.state = (d.object(forKey: "turnScreenOff") as? Bool ?? true) ? .on : .off
         audioSwitch.state = (d.object(forKey: "audio") as? Bool ?? false) ? .on : .off
-        onTopSwitch.state = (d.object(forKey: "alwaysOnTop") as? Bool ?? false) ? .on : .off
-        fullscreenSwitch.state = (d.object(forKey: "fullscreen") as? Bool ?? false) ? .on : .off
         awakeSwitch.state = (d.object(forKey: "stayAwake") as? Bool ?? true) ? .on : .off
-    }
-
-    private func wire() {
-        monitor.onChange = { [weak self] devices, status in
-            self?.refreshDevices(devices, status: status)
-        }
+        onTopSwitch.state = (d.object(forKey: "alwaysOnTop") as? Bool ?? false) ? .on : .off
     }
 
     // ---------------------------------------------------------------- device
@@ -388,45 +427,34 @@ final class MainController: NSObject, NSTextFieldDelegate {
     private func refreshDevices(_ list: [Device]?, status: String? = nil) {
         if let list { devices = list }
 
-        devicePopup.removeAllItems()
-        devicePopup.isHidden = devices.count < 2
-        for d in devices {
-            devicePopup.addItem(withTitle: "\(d.model) \u{00B7} \(d.transport)")
-        }
-
-        // Prefer USB when both transports are present: it is faster and steadier.
         let chosen = devices.first(where: { !$0.isWireless }) ?? devices.first
-        if let chosen, let idx = devices.firstIndex(of: chosen) {
-            devicePopup.selectItem(at: idx)
-        }
         apply(chosen, status: status)
     }
 
     private func apply(_ d: Device?, status: String? = nil) {
         device = d
         if let d {
-            modelLabel.stringValue = d.model
-            detailLabel.stringValue = "Android \(d.android)  \u{00B7}  \(d.resolution)  \u{00B7}  \(d.serial)"
-            batteryLabel.stringValue = d.battery >= 0 ? "\(d.battery)%" : ""
-            transportBadge.stringValue = d.transport
-            dot.layer?.backgroundColor = NSColor.systemGreen.cgColor
-            statusPill.stringValue = "CONNECTED"
+            stageTitle.stringValue = d.model
+            stageSubtitle.stringValue = "Android \(d.android) · \(d.resolution)"
+            transportBadge.stringValue = d.isWireless ? "Wi-Fi" : "USB"
+            statusPill.stringValue = d.isWireless ? "WI-FI" : "USB"
             statusPill.textColor = .systemGreen
+            statusPill.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.16).cgColor
             if d.isWireless {
                 addressField.stringValue = d.serial
-                wirelessTarget = d.serial
             } else if let ip = Adb.wifiAddress(d.serial) {
                 addressField.stringValue = "\(ip):5555"
             }
         } else {
-            modelLabel.stringValue = "No device"
-            detailLabel.stringValue = status ?? "Plug in the phone with USB debugging enabled."
-            batteryLabel.stringValue = ""
-            transportBadge.stringValue = ""
-            dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+            stageTitle.stringValue = "No device"
+            stageSubtitle.stringValue = status ?? "Connect a phone to begin"
             statusPill.stringValue = "OFFLINE"
             statusPill.textColor = .secondaryLabelColor
+            statusPill.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.4).cgColor
+            transportBadge.stringValue = ""
         }
+        view.needsLayout = true
+        view.needsDisplay = true
         updateButtons()
     }
 
@@ -434,12 +462,10 @@ final class MainController: NSObject, NSTextFieldDelegate {
         let hasDevice = device != nil
         startButton.isEnabled = hasDevice && !mirror.isRunning
         stopButton.isEnabled = mirror.isRunning
+        fitButton.isEnabled = hasDevice
         for b in quickButtons { b.isEnabled = hasDevice }
         for b in wirelessButtons { b.isEnabled = hasDevice }
-        if let d = device, d.isWireless {
-            // Nothing to switch when we are already on Wi-Fi.
-            wirelessButtons.first?.isEnabled = false
-        }
+        if let d = device, d.isWireless { wirelessButtons.first?.isEnabled = false }
     }
 
     private func appendLog(_ text: String) {
@@ -459,18 +485,13 @@ final class MainController: NSObject, NSTextFieldDelegate {
             audio: audioSwitch.state == .on,
             turnScreenOff: screenOffSwitch.state == .on,
             alwaysOnTop: onTopSwitch.state == .on,
-            fullscreen: fullscreenSwitch.state == .on,
-            stayAwake: awakeSwitch.state == .on
+            fullscreen: false,
+            stayAwake: awakeSwitch.state == .on,
+            frame: fitSwitch.state == .on ? stage.mirrorFrame() : nil
         )
     }
 
     // --------------------------------------------------------------- actions
-
-    @objc private func devicePicked() {
-        let idx = devicePopup.indexOfSelectedItem
-        guard idx >= 0, idx < devices.count else { return }
-        apply(devices[idx])
-    }
 
     @objc private func presetChanged() {
         let idx = presetControl.selectedSegment
@@ -488,21 +509,22 @@ final class MainController: NSObject, NSTextFieldDelegate {
         d.set(o.maxSize, forKey: "maxSize")
         d.set(o.bitrateMbps, forKey: "bitrate")
         d.set(o.maxFps, forKey: "maxFps")
+        d.set(fitSwitch.state == .on, forKey: "fitFrame")
         d.set(audioSwitch.state == .on, forKey: "audio")
         d.set(screenOffSwitch.state == .on, forKey: "turnScreenOff")
-        d.set(onTopSwitch.state == .on, forKey: "alwaysOnTop")
-        d.set(fullscreenSwitch.state == .on, forKey: "fullscreen")
         d.set(awakeSwitch.state == .on, forKey: "stayAwake")
-        if let idx = Self.presets.firstIndex(where: { $0 == (o.maxSize, o.bitrateMbps, o.maxFps) }) {
-            presetControl.selectedSegment = idx
-        } else {
-            presetControl.selectedSegment = -1
-        }
+        d.set(onTopSwitch.state == .on, forKey: "alwaysOnTop")
+        presetControl.selectedSegment =
+            Self.presets.firstIndex(where: { $0 == (o.maxSize, o.bitrateMbps, o.maxFps) }) ?? -1
     }
 
     @objc private func startMirror() {
         guard let d = device else { return }
-        appendLog("--- mirroring \(d.model) over \(d.transport) ---\n")
+        let frame = options.frame
+        appendLog("--- \(d.model) over \(d.transport) ---\n")
+        if let frame {
+            appendLog("fitting to frame x:\(frame.x) y:\(frame.y) \(frame.width)x\(frame.height)\n")
+        }
         mirror.start(serial: d.serial, model: d.model, options: options)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.updateButtons() }
     }
@@ -512,7 +534,56 @@ final class MainController: NSObject, NSTextFieldDelegate {
         updateButtons()
     }
 
+    @objc private func refitMirror() {
+        guard let d = device else { return }
+        mirror.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            self.mirror.start(serial: d.serial, model: d.model, options: self.options)
+            self.updateButtons()
+        }
+    }
+
     // ------------------------------------------------------------- wireless
+
+    /// Discovers the phone through mDNS: no cable, no typed address.
+    @objc private func findWireless() {
+        appendLog("\nsearching the local network (mDNS)...\n")
+        for b in wirelessButtons { b.isEnabled = false }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            Adb.startDiscovery()
+            Thread.sleep(forTimeInterval: 1.0)
+            let services = Adb.discover()
+
+            let pairing = services.first { $0.kind.contains("_adb-tls-pairing") }
+            let connectable = services.first {
+                $0.kind.contains("_adb-tls-connect") || $0.kind.contains("_adb._tcp")
+            }
+
+            if let connectable {
+                let message = Adb.connect(connectable.address)
+                DispatchQueue.main.async {
+                    self?.addressField.stringValue = connectable.address
+                    self?.appendLog("found \(connectable.name) at \(connectable.address)\n\(message)\n")
+                    self?.monitor.refresh()
+                    self?.updateButtons()
+                }
+            } else if let pairing {
+                DispatchQueue.main.async {
+                    self?.pairField.stringValue = pairing.address
+                    self?.appendLog("found a pairing service at \(pairing.address).\n"
+                        + "Enter the code from the phone, then press Pair.\n")
+                    self?.updateButtons()
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self?.appendLog("nothing found. Turn on Wireless debugging in Developer options,\n"
+                        + "and make sure both devices are on the same network.\n")
+                    self?.updateButtons()
+                }
+            }
+        }
+    }
 
     @objc private func enableWireless() {
         guard let d = device, !d.isWireless else { return }
@@ -529,7 +600,7 @@ final class MainController: NSObject, NSTextFieldDelegate {
             }
             guard let ip else {
                 DispatchQueue.main.async {
-                    self?.appendLog("Could not find a Wi-Fi address. Turn Wi-Fi on and join a network first.\n")
+                    self?.appendLog("No Wi-Fi address. Join a network on the phone first.\n")
                     self?.updateButtons()
                 }
                 return
@@ -538,8 +609,7 @@ final class MainController: NSObject, NSTextFieldDelegate {
             let message = Adb.connect("\(ip):5555")
             DispatchQueue.main.async {
                 self?.addressField.stringValue = "\(ip):5555"
-                self?.wirelessTarget = "\(ip):5555"
-                self?.appendLog("tcpip mode: \(ok ? "on" : "failed")\n\(message)\n")
+                self?.appendLog("tcpip: \(ok ? "on" : "failed")\n\(message)\n")
                 self?.monitor.refresh()
                 self?.updateButtons()
             }
@@ -550,7 +620,7 @@ final class MainController: NSObject, NSTextFieldDelegate {
         let host = pairField.stringValue.trimmingCharacters(in: .whitespaces)
         let code = codeField.stringValue.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, !code.isEmpty else {
-            appendLog("\nEnter the pairing address and code shown on the phone.\n")
+            appendLog("\nEnter the pairing address and code from the phone.\n")
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -572,7 +642,6 @@ final class MainController: NSObject, NSTextFieldDelegate {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let message = Adb.connect(host)
             DispatchQueue.main.async {
-                self?.wirelessTarget = host
                 self?.appendLog("\nconnect \(host): \(message)\n")
                 self?.monitor.refresh()
             }

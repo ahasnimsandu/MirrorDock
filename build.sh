@@ -17,6 +17,7 @@ swiftc -O \
   -sdk "$SDK" \
   Sources/MirrorDock/Adb.swift \
   Sources/MirrorDock/Mirror.swift \
+  Sources/MirrorDock/PhoneStageView.swift \
   Sources/MirrorDock/MainController.swift \
   Sources/MirrorDock/main.swift \
   -o "$BIN"
@@ -32,8 +33,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>app.mirrordock</string>
     <key>CFBundleExecutable</key><string>MirrorDock</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
