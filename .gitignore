@@ -1,0 +1,7 @@
+.build/
+build/
+MirrorDock.app/
+*.zip
+.DS_Store
+*.mp4
+*.png
