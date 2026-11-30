@@ -84,6 +84,14 @@ final class Mirror {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Mirror.executable)
         p.arguments = args
+        var environment = ProcessInfo.processInfo.environment
+        let adbDirectory = URL(fileURLWithPath: Adb.tool).deletingLastPathComponent().path
+        let searchPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = ([adbDirectory] + searchPath.split(separator: ":").map(String.init))
+            .reduce(into: [String]()) { paths, path in
+                if !paths.contains(path) { paths.append(path) }
+            }.joined(separator: ":")
+        p.environment = environment
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe

@@ -18,7 +18,7 @@ Nothing is installed on the phone. No root, no bootloader unlock, no patched app
 ## Install
 
 ```bash
-brew install scrcpy          # the mirroring engine (5.x)
+brew install scrcpy android-platform-tools  # scrcpy and adb
 ```
 
 Then grab the app from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
