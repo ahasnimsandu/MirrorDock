@@ -61,8 +61,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>app.mirrordock</string>
     <key>CFBundleExecutable</key><string>MirrorDock</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.5.1</string>
-    <key>CFBundleVersion</key><string>8</string>
+    <key>CFBundleShortVersionString</key><string>1.5.2</string>
+    <key>CFBundleVersion</key><string>9</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
@@ -71,7 +71,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 echo "[4/4] ad-hoc sign"
-codesign --force --sign - "$APP" >/dev/null 2>&1 || echo "  (codesign skipped)"
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo
 echo "Bundle: $APP"
