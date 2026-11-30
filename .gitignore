@@ -5,3 +5,12 @@ MirrorDock.app/
 .DS_Store
 *.mp4
 *.png
+
+# Android companion build output and signing key
+android-link/build/
+android-link/*.apk
+android-link/tools/*.jks
+
+# SDK pieces referenced by android-link/tools/build.sh (machine-local)
+android-link/tools/aapt2
+android-link/tools/android.jar

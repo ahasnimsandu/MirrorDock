@@ -62,7 +62,7 @@ final class MainController: NSObject {
     private let sizePopup = NSPopUpButton()
     private let bitratePopup = NSPopUpButton()
     private let fpsPopup = NSPopUpButton()
-    private let fitSwitch = NSButton(checkboxWithTitle: "Fit the mirror into the phone frame",
+    private let fitSwitch = NSButton(checkboxWithTitle: "Pin the mirror to the phone frame",
                                      target: nil, action: nil)
     private let screenOffSwitch = NSButton(checkboxWithTitle: "Turn the phone screen off",
                                            target: nil, action: nil)
@@ -74,6 +74,9 @@ final class MainController: NSObject {
 
     private var devices: [Device] = []
     private var device: Device?
+    /// The frame the running mirror was launched with, so moves can be detected.
+    private var lastFrame: MirrorFrame?
+    private var refitWork: DispatchWorkItem?
 
     private static let sizes = [720, 1024, 1280, 1920]
     private static let bitrates = [4, 8, 16, 24]
@@ -110,6 +113,12 @@ final class MainController: NSObject {
             self?.updateButtons()
         }
         Adb.startDiscovery()
+
+        // Fitted mirrors are pinned to this window's frame, so the window is what the user
+        // drags. When the drag ends the mirror is re-fitted to the new spot.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowDidMove(_:)),
+            name: NSWindow.didMoveNotification, object: nil)
     }
 
     // ---------------------------------------------------------------- helpers
@@ -203,7 +212,13 @@ final class MainController: NSObject {
 
         let footer = hstack([statusPill, transportBadge, spacer()], spacing: 8)
 
-        let column = vstack([stage, footer], spacing: 12)
+        let hint = label("Drag anywhere to move \u{00B7} the mirror re-fits when you let go",
+                         .caption2, color: .tertiaryLabelColor)
+        hint.alignment = .center
+        hint.lineBreakMode = .byWordWrapping
+        hint.maximumNumberOfLines = 2
+
+        let column = vstack([stage, footer, hint], spacing: 8)
         column.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
@@ -525,8 +540,37 @@ final class MainController: NSObject {
         if let frame {
             appendLog("fitting to frame x:\(frame.x) y:\(frame.y) \(frame.width)x\(frame.height)\n")
         }
+        lastFrame = frame
         mirror.start(serial: d.serial, model: d.model, options: options)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.updateButtons() }
+    }
+
+    /// A move finished: if the mirror is pinned, put it back on the frame.
+    @objc private func windowDidMove(_ note: Notification) {
+        guard note.object as? NSWindow === view.window else { return }
+        guard mirror.isRunning, mirror.fitted else { return }
+        refitWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refitToFrame() }
+        refitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func refitToFrame() {
+        guard let d = device, mirror.isRunning, mirror.fitted else { return }
+        guard let frame = stage.mirrorFrame() else { return }
+        if let previous = lastFrame,
+           abs(previous.x - frame.x) <= 2, abs(previous.y - frame.y) <= 2,
+           abs(previous.width - frame.width) <= 2, abs(previous.height - frame.height) <= 2 {
+            return
+        }
+        appendLog("\nmoved \u{2014} re-fitting the mirror\n")
+        lastFrame = frame
+        mirror.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self else { return }
+            self.mirror.start(serial: d.serial, model: d.model, options: self.options)
+            self.updateButtons()
+        }
     }
 
     @objc private func stopMirror() {
@@ -683,6 +727,8 @@ final class MainController: NSObject {
     }
 
     func shutdown() {
+        NotificationCenter.default.removeObserver(self)
+        refitWork?.cancel()
         mirror.stop()
         monitor.invalidate()
     }
