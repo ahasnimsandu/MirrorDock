@@ -288,7 +288,7 @@ final class MainController: NSObject {
         findButton.bezelStyle = .rounded
         findButton.contentTintColor = .controlAccentColor
 
-        let note = label("Your phone and Mac must be on the same Wi-Fi network.",
+        let note = label("On Android, enable Developer options → Wireless debugging. Allow Local Network access if macOS asks.",
                          .caption2, color: .tertiaryLabelColor)
 
         addressField.placeholderString = "192.168.1.7:5555"
@@ -638,8 +638,10 @@ final class MainController: NSObject {
                 }
             } else {
                 DispatchQueue.main.async {
-                    self?.appendLog("nothing found. Turn on Wireless debugging in Developer options,\n"
-                        + "and make sure both devices are on the same network.\n")
+                    self?.appendLog("No Android debugging service was discovered. On the phone, open\n"
+                        + "Developer options → Wireless debugging and turn it on. Keep the phone\n"
+                        + "unlocked, allow MirrorDock's Local Network access in macOS Settings,\n"
+                        + "then tap Find again. Both devices must be on the same Wi-Fi network.\n")
                     self?.updateButtons()
                 }
             }
