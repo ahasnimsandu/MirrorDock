@@ -23,7 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Draggable from anywhere, not just the title bar - the mirror is pinned to this
         // window's frame, so moving the window is how you move the device.
         window.isMovableByWindowBackground = true
-        window.titlebarAppearsTransparent = true
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window

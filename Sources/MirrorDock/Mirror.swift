@@ -69,10 +69,10 @@ final class Mirror {
         if options.alwaysOnTop { args.append("--always-on-top") }
         if options.stayAwake { args.append("--stay-awake") }
 
-        // Fitted mode: a borderless window dropped exactly onto the phone frame.
+        // Fitted mode: a normal window (title bar and borders kept, so it can be dragged
+        // and closed) sized and placed over the phone frame.
         // A fullscreen request and a fitted frame are mutually exclusive.
         if let frame = options.frame {
-            args.append("--window-borderless")
             args.append("--window-x"); args.append(String(frame.x))
             args.append("--window-y"); args.append(String(frame.y))
             args.append("--window-width"); args.append(String(frame.width))

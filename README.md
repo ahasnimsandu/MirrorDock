@@ -61,28 +61,27 @@ After the first pairing the Mac is remembered.
 
 ---
 
-## The phone frame
+## Borders, the frame, and moving windows
 
-macOS does not let one app host another process's window, so the frame does not literally
-contain the video. Instead MirrorDock computes the frame's exact screen rectangle and
-launches scrcpy with:
+The mirror is an ordinary macOS window: title bar, close button, resizable, draggable.
 
-```
---window-borderless --window-x 120 --window-y 200 --window-width 280 --window-height 607
-```
+That is what you get by default - scrcpy's normal window at its natural size.
 
-The window lands exactly there — verified by reading the window server back:
+Tick **Pin the mirror to the phone frame** and MirrorDock sizes it onto the device frame
+instead. The title bar stays; only the video content is placed at the frame's screen
+rectangle, measured by reading the window server back:
 
 ```
-$ scrcpy ... --window-borderless --window-x 120 --window-y 200 --window-width 280 --window-height 607
+$ scrcpy --window-x 120 --window-y 200 --window-width 280 --window-height 607
 asked for: x=120 y=200 w=280 h=607
-owner=scrcpy x=120 y=200 w=280 h=607
+owner=scrcpy x=120 y=168 w=280 h=639    # video at y=200, title bar adds 32 px above
 ```
 
-**Moving it:** a borderless window has no title bar, so drag the *app* window instead — it is
-movable from anywhere, and about half a second after you let go the mirror is re-fitted to
-the new position. Turn **Pin the mirror to the phone frame** off if you would rather have a
-normal, freely draggable mirror window.
+So the video still lands exactly on the frame, and the window is 32 px taller than the frame
+because of its title bar.
+
+While pinned, dragging the *app* window re-fits the mirror about half a second after you let
+go, which restarts scrcpy and blinks the video briefly. **Re-fit** forces it immediately.
 
 ---
 

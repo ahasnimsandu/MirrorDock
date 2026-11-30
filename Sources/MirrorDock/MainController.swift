@@ -334,7 +334,8 @@ final class MainController: NSObject {
         presetControl.target = self
         presetControl.action = #selector(presetChanged)
 
-        let hint = label("The mirror opens borderless, dropped onto the phone frame on the left.",
+        let hint = label("Opens as a normal window with a title bar. Tick \u{201C}Pin the mirror to "
+                         + "the phone frame\u{201D} to size it onto the frame.",
                          .caption2, color: .tertiaryLabelColor)
 
         let row = hstack([startButton, stopButton, fitButton, spacer(), presetControl], spacing: 8)
@@ -430,7 +431,13 @@ final class MainController: NSObject {
         presetControl.selectedSegment =
             Self.presets.firstIndex(where: { $0 == (size, bitrate, fps) }) ?? -1
 
-        fitSwitch.state = (d.object(forKey: "fitFrame") as? Bool ?? true) ? .on : .off
+        // v1.2 launched the mirror borderless, which removed the title bar people use to
+        // drag and close it. Forget that stored choice once and default to a normal window.
+        if d.integer(forKey: "settingsVersion") < 2 {
+            d.set(false, forKey: "fitFrame")
+            d.set(2, forKey: "settingsVersion")
+        }
+        fitSwitch.state = (d.object(forKey: "fitFrame") as? Bool ?? false) ? .on : .off
         screenOffSwitch.state = (d.object(forKey: "turnScreenOff") as? Bool ?? true) ? .on : .off
         audioSwitch.state = (d.object(forKey: "audio") as? Bool ?? false) ? .on : .off
         awakeSwitch.state = (d.object(forKey: "stayAwake") as? Bool ?? true) ? .on : .off

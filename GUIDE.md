@@ -35,7 +35,7 @@ If the phone shows `unauthorized`, unplug and replug, and look at the phone scre
 dialog. If it shows nothing at all, run `adb devices` in a terminal — an empty list means the
 cable or the port is the problem, not the app.
 
-4. Press **Start mirroring**. The mirror opens borderless and lands in the frame.
+4. Press **Start mirroring**. The mirror opens as a normal macOS window.
 
 ---
 
@@ -68,22 +68,27 @@ remembered afterwards.
 
 ---
 
-## 4. The frame, and moving things around
+## 4. Borders, the frame, and moving windows
 
-You cannot drag a borderless window, and the mirror is borderless by design. So:
+The mirror opens as a normal macOS window: title bar, close button, resizable, draggable.
+Move it wherever you like with its title bar, or by dragging the MirrorDock window from
+anywhere.
 
-- **Drag the MirrorDock window from anywhere** — not just the title bar. The whole window
-  moves.
-- **Let go, wait about half a second.** The mirror is re-fitted to the frame's new position.
-- **Re-fit** forces it immediately, for example after changing displays or resolution.
-- Turn off **Pin the mirror to the phone frame** to get an ordinary mirror window you can
-  drag and resize yourself, with a title bar.
+**Pin the mirror to the phone frame** is off by default. Turn it on and the mirror is sized
+onto the device frame on the left. The title bar is kept, so only the video content is
+placed at the frame's rectangle:
 
-What you will see is the mirror briefly restarting when it re-fits. That is expected: scrcpy
-takes its position as a launch argument, and there is no way to move another app's window
-from inside a sandboxed, unprivileged process.
+```
+asked for: x=120 y=200 w=280 h=607
+owner=scrcpy x=120 y=168 w=280 h=639
+```
 
----
+That is the window server reporting the real window: the video sits at y=200 and the title
+bar occupies the 32 px above it. Nothing is hidden and nothing overlaps the frame's screen.
+
+While pinned, dragging the app window re-fits the mirror half a second after you let go.
+That restarts scrcpy, so the video blinks for about a second. **Re-fit** forces it at once.
+Un-tick the pin to stop the re-fitting entirely and keep a free-floating window.
 
 ## 5. Controls
 
