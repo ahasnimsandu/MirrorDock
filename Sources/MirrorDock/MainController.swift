@@ -607,6 +607,15 @@ final class MainController: NSObject {
     private func launchMirror(for d: Device) {
         activeSerial = d.serial
         isFailingOver = false
+        if d.android.hasPrefix("11"), audioSwitch.state == .on {
+            if screenOffSwitch.state == .on {
+                screenOffSwitch.state = .off
+                qualityChanged()
+                appendLog("Android 11 needs the phone screen on for audio capture; leaving it on.\n")
+            }
+            Adb.key(d.serial, "KEYCODE_WAKEUP")
+            appendLog("Unlock the phone if its lock screen is showing; Android 11 requires an unlocked device for audio.\n")
+        }
         let frame = options.frame
         appendLog("--- \(d.model) over \(d.transport) ---\n")
         if let frame {

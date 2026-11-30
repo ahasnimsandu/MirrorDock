@@ -136,7 +136,9 @@ pushes and removes automatically. `MirrorDockLink.apk` is a convenience, not a r
 
 **Audio?** Forwarding is enabled by default. MirrorDock uses scrcpy's default audio source;
 the explicit `playback` source is not supported by scrcpy on Android 11, including the
-SM-A205F. You can turn forwarding off under Quality.
+SM-A205F. On Android 11, keep the phone unlocked and its screen on while audio starts;
+MirrorDock does this automatically when audio forwarding is enabled. You can turn
+forwarding off under Quality.
 
 **Can Android apps use the Mac camera or microphone?** No. MirrorDock streams the Android
 screen to the Mac; it does not expose Mac peripherals as Android hardware. Android apps

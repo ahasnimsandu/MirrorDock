@@ -127,8 +127,9 @@ stream is live rather than a frozen last frame.
 
 **Forward audio** is on by default. MirrorDock uses scrcpy's default audio source. Do not
 force the `playback` source on Android 11: scrcpy reports that source unsupported before
-Android 13. Android apps continue to use the phone's camera and microphone; MirrorDock does
-not make Mac peripherals available to Android.
+Android 13. On Android 11, audio capture requires the phone to be unlocked with the screen
+on; MirrorDock keeps it on when forwarding audio. Android apps continue to use the phone's
+camera and microphone; MirrorDock does not make Mac peripherals available to Android.
 
 ---
 
