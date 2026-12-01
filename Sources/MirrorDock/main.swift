@@ -12,14 +12,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.controller = controller
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 820),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1140, height: 780),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "MirrorDock"
+        // The window title is redundant next to the wordmark in the content, and removing the
+        // bar is most of what makes the app stop looking like a utility panel.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.contentView = controller.view
-        window.minSize = NSSize(width: 940, height: 700)
+        window.minSize = NSSize(width: 1000, height: 720)
         // Draggable from anywhere, not just the title bar - the mirror is pinned to this
         // window's frame, so moving the window is how you move the device.
         window.isMovableByWindowBackground = true

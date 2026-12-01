@@ -17,7 +17,7 @@ subscription, or any app from the Play Store.
 
 ## 2. Install MirrorDock on the Mac
 
-1. Download `MirrorDock-2.1.0.dmg` from the Releases page.
+1. Download `MirrorDock-2.2.0.dmg` from the Releases page.
 2. Open it and drag **MirrorDock** onto the **Applications** folder in the same window.
 3. Open Terminal once and paste this line, then press Return:
 

@@ -292,8 +292,19 @@ enum Adb {
         }
         // adb exits immediately; give adbd a moment to come back up after tcpip mode.
         Thread.sleep(forTimeInterval: 1.2)
-        let first = run(["connect", hostPort])
-        let firstMessage = first.combined
+        var firstMessage = run(["connect", hostPort]).combined
+
+        // "already connected" is not proof of anything: adb keeps the transport from before
+        // the cable was unplugged, so every later connect is a no-op and the phone never
+        // appears in `adb devices`. That is exactly how a valid key looked like a dead
+        // button. Drop the stale transport and connect for real.
+        if firstMessage.localizedCaseInsensitiveContains("already connected"),
+           !attachedSerials().contains(hostPort) {
+            _ = run(["disconnect", hostPort])
+            Thread.sleep(forTimeInterval: 0.6)
+            firstMessage = run(["connect", hostPort]).combined
+        }
+
         // A stale adb server can retain broken network transports and report
         // "No route to host" even when the Mac and phone are on the same LAN.
         // Restart the server once, then retry the requested address.
