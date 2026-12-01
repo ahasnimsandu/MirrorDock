@@ -41,7 +41,11 @@ import java.util.Collections;
  */
 public class MainActivity extends Activity {
 
-    private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    /**
+     * No 0 and no 1: on a phone screen "0" reads as "O" and "1" as "I" or "l", which is
+     * exactly how a key ends up mistyped. Every symbol here is distinct at a glance.
+     */
+    private static final String ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
     private TextView ipValue;
     private TextView vpnIpValue;

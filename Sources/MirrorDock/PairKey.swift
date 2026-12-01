@@ -11,9 +11,9 @@ import Foundation
 ///   [9][10]  ADB port, big endian
 ///   [11]     CRC-8 of the first eleven bytes
 ///
-/// Twelve bytes is exactly 20 characters of Crockford base32, shown as `MD-XXXX-…` in five
-/// groups. Nothing is stored on a server: the key is a self-contained description of where
-/// the phone can be reached, and it is decoded locally.
+/// Twelve bytes is exactly 20 characters of base32, shown as `MD-XXXX-…` in five groups.
+/// Nothing is stored on a server: the key is a self-contained description of where the
+/// phone can be reached, and it is decoded locally.
 enum PairKey {
 
     struct Endpoints {
@@ -36,7 +36,14 @@ enum PairKey {
 
     // ------------------------------------------------------------- alphabet
 
-    private static let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+    /// 32 symbols with no lookalikes: no 0 (looks like O), no 1 (looks like I or L).
+    /// Crockford's alphabet used the digits 0 and 1, which is technically unambiguous
+    /// because O, I and L are excluded - but on a phone screen "0" still reads as "O", so
+    /// this set drops those digits entirely.
+    private static let alphabet = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
+
+    /// The alphabet used by earlier keys, kept so a key copied before the update still works.
+    private static let legacyAlphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
 
     private static func base32(_ bytes: [UInt8]) -> String {
         var out = ""
@@ -57,20 +64,21 @@ enum PairKey {
         return out
     }
 
-    /// Crockford's alphabet is case-insensitive and drops I, L, O and U to avoid mistakes
-    /// when the key is read off a phone screen and typed on a keyboard.
-    private static func unbase32(_ text: String) -> [UInt8]? {
+    private static func unbase32(_ text: String, alphabet table: [Character]) -> [UInt8]? {
+        let forgiving = table == legacyAlphabet
         var bytes: [UInt8] = []
         var buffer = 0
         var bits = 0
-        for character in text.uppercased() {
-            let mapped: Character
-            switch character {
-            case "O": mapped = "0"
-            case "I", "L": mapped = "1"
-            default: mapped = character
+        for raw in text.uppercased() {
+            var character = raw
+            if forgiving {
+                switch raw {
+                case "O": character = "0"
+                case "I", "L": character = "1"
+                default: break
+                }
             }
-            guard let value = alphabet.firstIndex(of: mapped) else { return nil }
+            guard let value = table.firstIndex(of: character) else { return nil }
             buffer = (buffer << 5) | value
             bits += 5
             if bits >= 8 {
@@ -108,25 +116,33 @@ enum PairKey {
     // --------------------------------------------------------------- decode
 
     static func decode(_ raw: String) -> Endpoints? {
-        let body = raw.uppercased().filter { $0.isLetter || $0.isNumber }
-        var text = body
+        var text = raw.uppercased().filter { $0.isLetter || $0.isNumber }
         if text.hasPrefix("MD") { text.removeFirst(2) }
-        guard let bytes = unbase32(text) else { return nil }
 
-        if bytes.count == 12, bytes[0] == 2 {
-            guard crc8(bytes[0...10]) == bytes[11] else { return nil }
-            let port = Int(bytes[9]) << 8 | Int(bytes[10])
-            guard port > 0 else { return nil }
-            return Endpoints(lan: address(bytes[1...4]),
-                             vpn: address(bytes[5...8]),
-                             port: port)
+        if let bytes = unbase32(text, alphabet: alphabet), let endpoints = binary(bytes) {
+            return endpoints
         }
-        return decodeLegacy(bytes)
+        // A key printed before the alphabet changed is 40 bytes of packed text, never the
+        // 12-byte binary form, so trying the old table second cannot shadow a new key.
+        if let bytes = unbase32(text, alphabet: legacyAlphabet) {
+            if let endpoints = binary(bytes) { return endpoints }
+            return legacyText(bytes)
+        }
+        return nil
+    }
+
+    private static func binary(_ bytes: [UInt8]) -> Endpoints? {
+        guard bytes.count == 12, bytes[0] == 2 else { return nil }
+        guard crc8(bytes[0...10]) == bytes[11] else { return nil }
+        let port = Int(bytes[9]) << 8 | Int(bytes[10])
+        guard port > 0 else { return nil }
+        return Endpoints(lan: address(bytes[1...4]),
+                         vpn: address(bytes[5...8]),
+                         port: port)
     }
 
     /// Version 1 keys were base32 text (`1|lan|vpn|wan|port|crc`) and ran to 68 characters.
-    /// They still decode, so a key copied before the update keeps working.
-    private static func decodeLegacy(_ bytes: [UInt8]) -> Endpoints? {
+    private static func legacyText(_ bytes: [UInt8]) -> Endpoints? {
         guard let text = String(bytes: bytes, encoding: .utf8) else { return nil }
         let fields = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard fields.count == 6, fields[0] == "1" else { return nil }

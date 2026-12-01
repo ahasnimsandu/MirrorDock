@@ -394,8 +394,12 @@ final class MainController: NSObject {
         let keyButton = NSButton(title: "Connect with key", target: self,
                                  action: #selector(connectWithKey))
         keyButton.bezelStyle = .rounded
-        let keyRow = hstack([keyField, keyButton], spacing: 8)
-        keyField.widthAnchor.constraint(equalToConstant: 232).isActive = true
+        // A button that reads the pasteboard directly works even when no field has focus
+        // and regardless of what the menu bar is doing.
+        let pasteButton = NSButton(title: "Paste", target: self, action: #selector(pasteKey))
+        pasteButton.bezelStyle = .rounded
+        let keyRow = hstack([keyField, pasteButton, keyButton], spacing: 8)
+        keyField.widthAnchor.constraint(equalToConstant: 176).isActive = true
 
         return card(vstack([sectionTitle("Wireless & remote"), row1, note, row2, keyRow,
                             row3, remoteGuide], spacing: 8))
@@ -1153,8 +1157,18 @@ final class MainController: NSObject {
         }
     }
 
+    @objc private func pasteKey() {
+        guard let text = NSPasteboard.general.string(forType: .string),
+              !text.isEmpty else {
+            appendLog("\nNothing to paste - copy the key from MirrorDock Link first.\n")
+            return
+        }
+        keyField.stringValue = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        connectWithKey()
+    }
+
     /// Connects using the short key the phone app shows, trying the private VPN address
-    /// first, then a forwarded public address, then the local network.
+    /// first, then the local network.
     @objc private func connectWithKey() {
         guard let endpoints = PairKey.decode(keyField.stringValue) else {
             appendLog("\nThat key is not valid. Copy it again from MirrorDock Link on the phone.\n")
