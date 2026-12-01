@@ -27,6 +27,7 @@ Nothing is patched, nothing is rooted, no account is needed.
 | **Live connection panel** | A highlighted panel names both devices, the transport (USB, Wi-Fi or Internet), latency, measured throughput, fps, dropped frames and the current resolution and bitrate — the same summary appears on the phone. |
 | **Connection animation** | A Mac and a phone sit on the hero card with a line drawing itself between them, rings pulsing outward and a spark running along the link; the pair blooms once and shows a tick when the phone attaches. |
 | **Steps aside** | As soon as the mirror is up, MirrorDock minimises itself and leaves the phone on your desktop. It comes back from the Dock. |
+| **Phone screen stays dark** | The phone's own display is switched off for the whole mirror session and the device is held awake so the link cannot sleep. It is fixed, not a setting, so it cannot be left in the wrong state. |
 | **Phone notifications on the Mac** | Android notifications arrive as macOS notifications with the app name, over the same ADB link. No cloud, no account. |
 | **One short key** | The phone app shows a 20-character key. Paste it on the Mac and it connects — the key carries the phone's addresses, so there is nothing to look up. |
 | **Cable-free** | USB once, then Wi-Fi forever. Automatic Wi-Fi failover if the cable is pulled mid-session. |
@@ -38,7 +39,7 @@ Nothing is patched, nothing is rooted, no account is needed.
 
 ## Install
 
-Download **`MirrorDock-2.2.3.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
+Download **`MirrorDock-2.2.4.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
 open it, and drag MirrorDock into Applications. Everything it needs — `adb`, `scrcpy`, its
 shared libraries and the device-side server — is inside the app. No Homebrew, no terminal.
 

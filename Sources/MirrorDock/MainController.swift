@@ -113,11 +113,7 @@ final class MainController: NSObject {
     private let fpsPopup = NSPopUpButton()
     private let fitSwitch = NSButton(checkboxWithTitle: "Pin the mirror to the phone frame",
                                      target: nil, action: nil)
-    private let screenOffSwitch = NSButton(checkboxWithTitle: "Turn the phone's screen off while mirroring",
-                                           target: nil, action: nil)
     private let audioSwitch = NSButton(checkboxWithTitle: "Play the phone's sound on this Mac",
-                                       target: nil, action: nil)
-    private let awakeSwitch = NSButton(checkboxWithTitle: "Keep the phone awake",
                                        target: nil, action: nil)
     private let onTopSwitch = NSButton(checkboxWithTitle: "Keep the mirror window on top",
                                        target: nil, action: nil)
@@ -770,8 +766,6 @@ final class MainController: NSObject {
         presetControl.controlSize = .large
 
         for (switchControl, action) in [(audioSwitch, #selector(qualityChanged)),
-                                        (screenOffSwitch, #selector(qualityChanged)),
-                                        (awakeSwitch, #selector(qualityChanged)),
                                         (onTopSwitch, #selector(qualityChanged)),
                                         (minimizeSwitch, #selector(minimizeChanged))] {
             switchControl.target = self
@@ -779,11 +773,17 @@ final class MainController: NSObject {
             check(switchControl)
         }
 
+        // Not a preference: the phone's own display is always switched off while it is
+        // mirrored, and the device is held awake so the link cannot sleep. Both are fixed,
+        // so there is nothing here to get into a wrong state.
+        let screenNote = label("The phone's screen is switched off while it is mirrored, and the "
+                               + "phone is kept awake so the connection cannot drop.",
+                               .caption1, color: .tertiaryLabelColor)
+
         let presets = vstack([presetControl, label("Smooth saves data, Balanced is the everyday "
                                                    + "choice, Sharp is the crispest picture.",
                                                    .caption1, color: .tertiaryLabelColor),
-                              audioSwitch, screenOffSwitch, minimizeSwitch, awakeSwitch,
-                              onTopSwitch], spacing: 8)
+                              screenNote, audioSwitch, minimizeSwitch, onTopSwitch], spacing: 8)
 
         // Advanced knobs stay folded away.
         sizePopup.addItems(withTitles: Self.sizes.map { "\($0) px" })
@@ -1076,9 +1076,7 @@ final class MainController: NSObject {
         autoQualitySwitch.state = (d.object(forKey: "autoQuality") as? Bool ?? true) ? .on : .off
         knownSerials = Set(d.stringArray(forKey: "knownSerials") ?? [])
         fitSwitch.state = (d.object(forKey: "fitFrame") as? Bool ?? false) ? .on : .off
-        screenOffSwitch.state = (d.object(forKey: "turnScreenOff") as? Bool ?? true) ? .on : .off
         audioSwitch.state = (d.object(forKey: "audio") as? Bool ?? true) ? .on : .off
-        awakeSwitch.state = (d.object(forKey: "stayAwake") as? Bool ?? true) ? .on : .off
         onTopSwitch.state = (d.object(forKey: "alwaysOnTop") as? Bool ?? false) ? .on : .off
         minimizeSwitch.state = (d.object(forKey: "autoMinimize") as? Bool ?? true) ? .on : .off
     }
@@ -1186,10 +1184,10 @@ final class MainController: NSObject {
             audio: audioSwitch.state == .on,
             audioBufferMs: Self.audioBuffers[max(0, audioBufferPopup.indexOfSelectedItem)],
             audioCodec: Self.audioCodecs[max(0, audioCodecPopup.indexOfSelectedItem)],
-            turnScreenOff: screenOffSwitch.state == .on,
+            turnScreenOff: true,
             alwaysOnTop: onTopSwitch.state == .on,
             fullscreen: false,
-            stayAwake: awakeSwitch.state == .on,
+            stayAwake: true,
             frame: pinFrame
         )
     }
@@ -1217,8 +1215,6 @@ final class MainController: NSObject {
         d.set(o.audioCodec, forKey: "audioCodec")
         d.set(o.audioBufferMs, forKey: "audioBuffer")
         d.set(autoQualitySwitch.state == .on, forKey: "autoQuality")
-        d.set(screenOffSwitch.state == .on, forKey: "turnScreenOff")
-        d.set(awakeSwitch.state == .on, forKey: "stayAwake")
         d.set(onTopSwitch.state == .on, forKey: "alwaysOnTop")
         presetControl.selectedSegment =
             Self.presets.firstIndex(where: { $0 == (o.maxSize, o.bitrateMbps, o.maxFps) }) ?? -1
@@ -1321,14 +1317,12 @@ final class MainController: NSObject {
         skippedFrames = 0
         slowWindows = 0
         linkTroubleReported = false
+        // Android 11 will not begin audio capture on a locked screen. Wake it, start, and
+        // scrcpy switches the display straight back off - verified on this phone: the screen
+        // goes dark and the AAC stream still starts.
         if d.android.hasPrefix("11"), audioSwitch.state == .on {
-            if screenOffSwitch.state == .on {
-                screenOffSwitch.state = .off
-                qualityChanged()
-                appendLog("Android 11 needs the phone screen on for sound; leaving it on.\n")
-            }
             Adb.key(d.serial, "KEYCODE_WAKEUP")
-            appendLog("Unlock the phone if its lock screen is showing; Android 11 requires an unlocked device for sound.\n")
+            appendLog("Unlock the phone if its lock screen is showing; Android 11 needs it unlocked for sound.\n")
         }
         // Bring the phone preview on screen first: the mirror is placed at that rectangle's
         // position on the display, and the preview sits in a scrolling column.
