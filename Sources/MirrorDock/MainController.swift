@@ -66,15 +66,15 @@ final class MainController: NSObject {
     // ------------------------------------------------------ adaptive quality
 
     private let autoQualitySwitch = NSButton(
-        checkboxWithTitle: "Adjust the picture to the network automatically", target: nil, action: nil)
+        checkboxWithTitle: "Pick the picture setting from the connection speed",
+        target: nil, action: nil)
     private var liveFPS: Double = 0
     private var skippedFrames = 0
     private var lastSample: LinkSample?
     private var slowWindows = 0
     private var qualityTimer: Timer?
     private var statusTimer: Timer?
-    private var lastQualityChange = Date.distantPast
-    private var goodWindows = 0
+    private var linkTroubleReported = false
     private var currentPreset = LinkQuality.balanced
     private var recentNotifications: [PhoneNotification] = []
 
@@ -133,7 +133,6 @@ final class MainController: NSObject {
     private var isPreparingMirror = false
     /// The frame the running mirror was launched with, so moves can be detected.
     private var lastFrame: MirrorFrame?
-    private var refitWork: DispatchWorkItem?
     private var autoMinimizeWork: DispatchWorkItem?
     private var didAutoMinimize = false
 
@@ -179,11 +178,6 @@ final class MainController: NSObject {
             self.announceToPhone("connected")
         }
 
-        // Fitted mirrors are pinned to this window's frame, so the window is what the user
-        // drags. When the drag ends the mirror is re-fitted to the new spot.
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(windowDidMove(_:)),
-            name: NSWindow.didMoveNotification, object: nil)
 
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         appendLog("MirrorDock \(version) started. Log file: \(MirrorLog.url.path)\n")
@@ -739,7 +733,8 @@ final class MainController: NSObject {
         fitButton.widthAnchor.constraint(equalToConstant: 186).isActive = true
 
         let caption = label("With \u{201C}Pin\u{201D} on, the mirror opens exactly inside this "
-                            + "phone frame and follows it when you move the window.",
+                            + "phone frame. Moved the window? Press Place the mirror here to put "
+                            + "it back \u{2014} nothing restarts until you ask.",
                             .caption1, color: .tertiaryLabelColor)
         caption.widthAnchor.constraint(equalToConstant: 300).isActive = true
 
@@ -1058,24 +1053,19 @@ final class MainController: NSObject {
         // The old adaptive controller stepped quality down while the phone was idle and then
         // stored it, so machines that ran it are left on 720 px / 30 fps / 4 Mbps. Reset to
         // the balanced preset once now that the thresholds are measured correctly.
-        if d.integer(forKey: "settingsVersion") < 6 {
-            // Only the exact signature of the old step-down, so a deliberately chosen
-            // preset is left alone.
+        // The auto-quality controller used to step the preset down mid-session and store it,
+        // so a perfectly good link could be left on 720 px / 30 fps. It no longer changes
+        // anything while mirroring; clear the leftovers - only their exact signature, so a
+        // preset chosen by hand is left alone.
+        if d.integer(forKey: "settingsVersion") < 7 {
             if d.integer(forKey: "maxSize") == 720, d.integer(forKey: "maxFps") == 30 {
                 d.set(1024, forKey: "maxSize")
                 d.set(8, forKey: "bitrate")
                 d.set(60, forKey: "maxFps")
             }
-            d.set(6, forKey: "settingsVersion")
-            // The controls were already filled from the old values above.
-            let size = d.integer(forKey: "maxSize").nonZeroOr(1024)
-            let bitrate = d.integer(forKey: "bitrate").nonZeroOr(8)
-            let fps = d.integer(forKey: "maxFps").nonZeroOr(60)
-            sizePopup.selectItem(at: Self.sizes.firstIndex(of: size) ?? 1)
-            bitratePopup.selectItem(at: Self.bitrates.firstIndex(of: bitrate) ?? 1)
-            fpsPopup.selectItem(at: Self.fpsValues.firstIndex(of: fps) ?? 1)
-            presetControl.selectedSegment =
-                Self.presets.firstIndex(where: { $0 == (size, bitrate, fps) }) ?? -1
+            d.set(7, forKey: "settingsVersion")
+            // The controls were filled from the old values before this ran.
+            reloadPresetControls()
         }
 
         let codec = d.string(forKey: "audioCodec") ?? "aac"
@@ -1330,7 +1320,7 @@ final class MainController: NSObject {
         liveFPS = 0
         skippedFrames = 0
         slowWindows = 0
-        goodWindows = 0
+        linkTroubleReported = false
         if d.android.hasPrefix("11"), audioSwitch.state == .on {
             if screenOffSwitch.state == .on {
                 screenOffSwitch.state = .off
@@ -1378,34 +1368,6 @@ final class MainController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
     }
 
-    /// A move finished: if the mirror is pinned, put it back on the frame.
-    @objc private func windowDidMove(_ note: Notification) {
-        guard note.object as? NSWindow === view.window else { return }
-        guard mirror.isRunning, mirror.fitted else { return }
-        refitWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.refitToFrame() }
-        refitWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
-    }
-
-    private func refitToFrame() {
-        guard let d = device, mirror.isRunning, mirror.fitted else { return }
-        guard let frame = stage.mirrorFrame() else { return }
-        if let previous = lastFrame,
-           abs(previous.x - frame.x) <= 2, abs(previous.y - frame.y) <= 2,
-           abs(previous.width - frame.width) <= 2, abs(previous.height - frame.height) <= 2 {
-            return
-        }
-        appendLog("\nmoved \u{2014} re-fitting the mirror\n")
-        lastFrame = frame
-        mirror.stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            guard let self else { return }
-            self.mirror.start(serial: d.serial, model: d.model, options: self.options)
-            self.updateButtons()
-        }
-    }
-
     @objc private func stopMirror() {
         isFailingOver = false
         isPreparingMirror = false
@@ -1415,7 +1377,7 @@ final class MainController: NSObject {
         liveFPS = 0
         skippedFrames = 0
         slowWindows = 0
-        goodWindows = 0
+        linkTroubleReported = false
         pairView.setState(.waiting)
         updateButtons()
     }
@@ -1430,45 +1392,40 @@ final class MainController: NSObject {
         refreshHero()
     }
 
-    /// Called every five seconds while a mirror runs. Steps the quality down when the picture
-    /// is not keeping up and back up once the link has been healthy for half a minute.
+    /// Watches the reported framerate while a mirror runs. It reports trouble; it does not act
+    /// on it.
+    ///
+    /// Size, bitrate and frame cap are scrcpy launch arguments, so changing any of them means
+    /// relaunching scrcpy - the mirror window closes and reopens. Doing that mid-session is
+    /// what looked like the connection dropping. It also stepped this phone down to 720p for
+    /// no good reason: the 60 fps cap is unreachable on it, so "below target" was always true
+    /// and every few skipped frames counted as a struggling link. The preset is now chosen
+    /// once from the measured link, and nothing restarts while you are using the phone.
     private func evaluateQuality() {
-        guard autoQualitySwitch.state == .on, mirror.isRunning, let d = device else { return }
-        guard Date().timeIntervalSince(lastQualityChange) > 18 else { return }
+        guard mirror.isRunning, device != nil else { return }
         let target = Double(currentPreset.fps)
-
-        // Dropped frames are the honest signal: a phone sitting on a still screen reports
-        // 0 fps while the link is perfectly fine, so the framerate alone would make quality
-        // fall for no reason. Skipped frames only happen when the link cannot keep up.
-        slowWindows = skippedFrames > 0 ? slowWindows + 1 : 0
-
-        if slowWindows >= 2 {
-            goodWindows = 0
-            if let lower = LinkQuality.lower(than: currentPreset) {
-                slowWindows = 0
-                step(to: lower, device: d, note: "link dropping frames - dropping to \(lower.name)")
-            }
-        } else if liveFPS >= target * 0.95, skippedFrames == 0 {
-            goodWindows += 1
-            if goodWindows >= 8, let higher = LinkQuality.higher(than: currentPreset) {
-                goodWindows = 0
-                step(to: higher, device: d, note: "link healthy - moving up to \(higher.name)")
-            }
-        } else {
-            goodWindows = 0
-        }
+        // A phone on a still screen reports few frames and that is fine; only sustained low
+        // framerate or real dropped frames count as trouble.
+        let struggling = skippedFrames > 2 || liveFPS < target * 0.6
+        slowWindows = struggling ? slowWindows + 1 : 0
+        guard slowWindows >= 6, !linkTroubleReported else { return }
+        linkTroubleReported = true
+        appendLog("\nthe picture is struggling at \(currentPreset.name): \(Int(liveFPS)) fps, "
+            + "\(skippedFrames) dropped frames. Pick Smooth under Picture & sound if it stutters; "
+            + "nothing is restarted automatically.\n")
     }
 
-    private func step(to preset: LinkQuality.Preset, device d: Device, note: String) {
-        lastQualityChange = Date()
-        goodWindows = 0
-        appendLog("\n\(note): \(preset.size) px, \(preset.bitrate) Mbps, \(preset.fps) fps\n")
-        applyPreset(preset)
-        mirror.stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, self.device?.serial == d.serial else { return }
-            self.mirror.start(serial: d.serial, model: d.model, options: self.options)
-        }
+    /// Re-reads the three stored picture values into the controls after a migration.
+    private func reloadPresetControls() {
+        let d = UserDefaults.standard
+        let size = d.integer(forKey: "maxSize").nonZeroOr(1024)
+        let bitrate = d.integer(forKey: "bitrate").nonZeroOr(8)
+        let fps = d.integer(forKey: "maxFps").nonZeroOr(60)
+        sizePopup.selectItem(at: Self.sizes.firstIndex(of: size) ?? 1)
+        bitratePopup.selectItem(at: Self.bitrates.firstIndex(of: bitrate) ?? 1)
+        fpsPopup.selectItem(at: Self.fpsValues.firstIndex(of: fps) ?? 1)
+        presetControl.selectedSegment =
+            Self.presets.firstIndex(where: { $0 == (size, bitrate, fps) }) ?? -1
     }
 
     private func applyPreset(_ preset: LinkQuality.Preset) {
@@ -1755,7 +1712,6 @@ final class MainController: NSObject {
 
     func shutdown() {
         NotificationCenter.default.removeObserver(self)
-        refitWork?.cancel()
         autoMinimizeWork?.cancel()
         announceToPhone("disconnected")
         qualityTimer?.invalidate()
