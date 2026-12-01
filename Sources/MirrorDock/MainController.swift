@@ -438,6 +438,7 @@ final class MainController: NSObject {
         return v
     }
 
+    @discardableResult
     private func check(_ button: NSButton) -> NSButton {
         button.font = .systemFont(ofSize: 12)
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -518,7 +519,8 @@ final class MainController: NSObject {
         chipTransport.tint = d.isWireless ? .systemBlue : .systemGreen
         chipTransport.isHidden = false
 
-        if let sample = lastSample {
+        // A USB transport never went through a TCP probe, so it has no latency to report.
+        if let sample = lastSample, sample.rttMs > 0 {
             chipLatency.text = String(format: "%.0f ms", sample.rttMs)
             chipLatency.tint = sample.rttMs < 40 ? .systemGreen : .systemOrange
             chipLatency.isHidden = false
@@ -1245,18 +1247,26 @@ final class MainController: NSObject {
         isPreparingMirror = true
         updateButtons()
         appendLog("\nmeasuring the link...\n")
+        let fallback = currentPreset
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let sample = LinkQuality.measure(serial: d.serial)
-            let preset = LinkQuality.preset(for: sample)
+            // A probe that moved no data is a failed probe, not a slow link. Treating it as
+            // a slow link is what quietly dropped people to 720p.
+            let measured = sample.mbps > 0.5
+            let preset = measured ? LinkQuality.preset(for: sample) : fallback
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isPreparingMirror = false
-                self.lastSample = sample
+                self.lastSample = measured ? sample : nil
                 self.applyPreset(preset)
                 self.refreshPhoneCard()
                 self.refreshHero()
-                self.appendLog("link \(sample.summary) -> \(preset.name): "
-                    + "\(preset.size) px, \(preset.bitrate) Mbps, \(preset.fps) fps\n")
+                if measured {
+                    self.appendLog("link \(sample.summary) -> \(preset.name): "
+                        + "\(preset.size) px, \(preset.bitrate) Mbps, \(preset.fps) fps\n")
+                } else {
+                    self.appendLog("the link measurement returned no data; keeping \(preset.name)\n")
+                }
                 self.beginMirror(for: d)
             }
         }
@@ -1305,9 +1315,22 @@ final class MainController: NSObject {
     }
 
     private func launchMirror(for d: Device) {
+        // The measuring and Wi-Fi fallback steps run in the background; the phone can be
+        // unplugged while they do, and launching then would start scrcpy on nothing.
+        guard device?.serial == d.serial else {
+            isPreparingMirror = false
+            appendLog("the phone changed before the mirror could start; not launching\n")
+            updateButtons()
+            return
+        }
         activeSerial = d.serial
         isFailingOver = false
         didAutoMinimize = false
+        // One bad session must not bias the next one's quality decisions.
+        liveFPS = 0
+        skippedFrames = 0
+        slowWindows = 0
+        goodWindows = 0
         if d.android.hasPrefix("11"), audioSwitch.state == .on {
             if screenOffSwitch.state == .on {
                 screenOffSwitch.state = .off
@@ -1390,6 +1413,9 @@ final class MainController: NSObject {
         announceToPhone("disconnected")
         mirror.stop()
         liveFPS = 0
+        skippedFrames = 0
+        slowWindows = 0
+        goodWindows = 0
         pairView.setState(.waiting)
         updateButtons()
     }
@@ -1458,7 +1484,10 @@ final class MainController: NSObject {
 
     /// Tells the phone app that a Mac is attached, so its own screen says so too.
     private func announceToPhone(_ state: String) {
-        guard let serial = device?.serial, let d = device else { return }
+        guard let d = device else { return }
+        // Announce on the transport the mirror is actually using, which is not necessarily
+        // the device the picker settled on (a USB-to-Wi-Fi failover moves the serial).
+        let serial = mirror.isRunning ? (activeSerial ?? d.serial) : d.serial
         let host = Host.current().localizedName ?? "Mac"
         let transport = transportName(for: d)
         let fps = String(format: "%.0f", liveFPS)

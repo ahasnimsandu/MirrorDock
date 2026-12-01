@@ -32,6 +32,12 @@ final class NotificationBridge {
     private var buffers: [ObjectIdentifier: Data] = [:]
     private var authorised = false
     private var serial: String?
+    private var starting = false
+    /// When `adb reverse` fails (for example the phone dropped off), do not retry it on every
+    /// device poll: each attempt is a blocking process spawn on the same ADB channel the video
+    /// uses, and the poll runs every five seconds.
+    private var lastFailure: Date?
+    private static let retryDelay: TimeInterval = 20
 
     // ----------------------------------------------------------- lifecycle
 
@@ -53,14 +59,34 @@ final class NotificationBridge {
 
     func start(serial: String) {
         if isRunning, self.serial == serial { return }
+        if starting, self.serial == serial { return }
+        if self.serial == serial, let lastFailure,
+           Date().timeIntervalSince(lastFailure) < Self.retryDelay { return }
+
         stop()
         self.serial = serial
+        starting = true
 
-        guard Adb.setReverse(serial, devicePort: Int(Self.port)) else {
-            onStatus?("Could not bridge notifications: adb reverse failed on \(serial).")
-            return
+        // Off the main thread: this spawns adb, and start() is called from a five-second
+        // device poll that also has to keep the window responsive.
+        let port = Int(Self.port)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let mapped = Adb.setReverse(serial, devicePort: port)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.starting = false
+                guard mapped else {
+                    self.lastFailure = Date()
+                    self.onStatus?("Could not bridge notifications: adb reverse failed on \(serial).")
+                    return
+                }
+                self.lastFailure = nil
+                self.openListener()
+            }
         }
+    }
 
+    private func openListener() {
         do {
             let parameters = NWParameters.tcp
             parameters.allowLocalEndpointReuse = true
@@ -95,9 +121,14 @@ final class NotificationBridge {
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
         buffers.removeAll()
-        if let serial { _ = Adb.removeReverse(serial, devicePort: Int(Self.port)) }
+        let previous = serial
         serial = nil
         isRunning = false
+        starting = false
+        guard let previous else { return }
+        DispatchQueue.global(qos: .utility).async {
+            Adb.removeReverse(previous, devicePort: Int(Self.port))
+        }
     }
 
     // ------------------------------------------------------------ receiving
@@ -147,7 +178,8 @@ final class NotificationBridge {
                 handle(object)
             }
         }
-        buffers[id] = buffer
+        // A peer that never sends a newline must not grow this without limit.
+        buffers[id] = buffer.count > 262_144 ? Data() : buffer
     }
 
     private func handle(_ object: [String: Any]) {
