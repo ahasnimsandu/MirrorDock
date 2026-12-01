@@ -115,6 +115,55 @@ Error: Unknown operation string: WRITE_SECURE_SETTINGS
 
 ---
 
+## How it compares
+
+Every tool below solves a different problem, so this is not a scoreboard — it is the set of
+trade-offs you are actually choosing between. Latency for the closed-source tools is an
+**estimate** for a MediaProjection-based pipeline, not a vendor-published figure; scrcpy's
+number is its own documentation, and the 3.7 ms is measured on the Galaxy A20 used for
+development, over Wi-Fi, from this project.
+
+| | **MirrorDock** | scrcpy (raw) | AnyDesk | TeamViewer | RustDesk |
+|---|---|---|---|---|---|
+| Developer options required | **Yes** | Yes | No | No | No |
+| Input control | Yes | Yes | Needs a control plugin | Needs an add-on per manufacturer | Needs the accessibility service |
+| Consent tap each session | No | No | Yes (screen share) | Yes (QuickSupport) | Yes (screen share) |
+| Works over the internet | Direct, via Tailscale | No, tunnel yourself | Yes, own relay | Yes, own relay | Yes, relay or self-hosted |
+| Account or subscription | **None** | None | Free personal / paid | Free personal / paid | None |
+| Native macOS app | Yes (AppKit) | SDL window | Yes | Yes | Yes |
+| Phone notifications on the Mac | **Yes** | No | No | No | No |
+| Internal audio | Yes (AAC, hardware) | Yes | Yes | Yes | Yes |
+| DRM / secure windows | Visible | Visible | Black | Black | Black |
+| Adaptive quality + live fps | **Yes** | Manual flags | Automatic | Automatic | Manual |
+| Unattended access | No | No (scriptable) | No | Yes (Host app) | Yes |
+| Open source | MIT | Apache-2.0 | No | No | AGPL |
+| Typical latency | 35–70 ms (scrcpy engine) | 35–70 ms | ~80–200 ms (est.) | ~80–200 ms (est.) | ~80–200 ms (est.) |
+
+Sources: [scrcpy](https://github.com/Genymobile/scrcpy), [AnyDesk control
+plugins](https://support.anydesk.com/docs/anydesk-for-android), [TeamViewer universal
+add-on](https://www.teamviewer.com/en/global/support/knowledge-base/teamviewer-classic/mobile/android/universal-add-on-for-android/),
+[TeamViewer Host vs
+QuickSupport](https://www.teamviewer.com/en-us/global/support/knowledge-base/teamviewer-classic/mobile/android/android-host),
+[RustDesk on Android](https://rustdesk.com/blog/rustdesk-remote-control-android-ios).
+
+### Where MirrorDock is worse, plainly
+
+- **It needs developer options.** AnyDesk, TeamViewer and RustDesk do not, because they use
+  `MediaProjection` plus an accessibility service instead of ADB. That path avoids the
+  setup step but costs latency and demands a consent tap every session, and it returns black
+  frames for DRM content. MirrorDock uses ADB because it is the fast one — but this is a
+  real missing capability, not a footnote.
+- **No unattended access.** TeamViewer Host runs without anyone present. MirrorDock needs
+  the phone reachable and ADB available.
+- **macOS on Apple Silicon only.** The bundled `adb`, `scrcpy` and libraries are arm64.
+- **One phone at a time** — the one currently attached.
+- **No relay of its own.** Reaching a phone on another network means a direct route you
+  control (Tailscale, or a forwarded port). AnyDesk and TeamViewer run the servers that make
+  this work from anywhere; MirrorDock deliberately does not, because pushing every frame
+  through a third party is the lag you came to avoid.
+
+---
+
 ## Honest limits
 
 - **Developer options must be enabled on the phone.** There is no way around this: ADB is
