@@ -189,10 +189,14 @@ final class DeviceMonitor {
     var onChange: (([Device], String, [Adb.AttachedDevice]) -> Void)?
     private var timer: Timer?
     private var busy = false
+    /// Device details are cached by serial. Re-reading them costs four adb shell round trips
+    /// per device, and those share the ADB channel with the video stream - polling them every
+    /// few seconds was stealing bandwidth from the mirror and showing up as stutter.
+    private var cached: [String: Device] = [:]
 
     init() {
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.refresh()
         }
     }
@@ -203,7 +207,18 @@ final class DeviceMonitor {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let states = Adb.attachedStates()
             let serials = states.filter { $0.state == "device" }.map(\.serial)
-            let found = serials.compactMap { Adb.info($0) }
+            var found: [Device] = []
+            for serial in serials {
+                if let known = self?.cached[serial] {
+                    found.append(known)
+                } else if let info = Adb.info(serial) {
+                    self?.cached[serial] = info
+                    found.append(info)
+                }
+            }
+            // Forget phones that went away, so a replacement is read fresh.
+            let present = Set(serials)
+            self?.cached = self?.cached.filter { present.contains($0.key) } ?? [:]
             DispatchQueue.main.async {
                 guard let self else { return }
                 let status: String

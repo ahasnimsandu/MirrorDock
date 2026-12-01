@@ -72,6 +72,13 @@ final class MainController: NSObject {
     private let fpsBadge = NSTextField(labelWithString: "")
     private var liveFPS: Double = 0
     private var skippedFrames = 0
+    private var lastSample: LinkSample?
+
+    // The highlighted "two devices" panel
+    private let linkMacLabel = NSTextField(labelWithString: "This Mac")
+    private let linkPhoneLabel = NSTextField(labelWithString: "No phone")
+    private let linkArrowLabel = NSTextField(labelWithString: "disconnected")
+    private let linkDetailLabel = NSTextField(labelWithString: "")
     private var slowWindows = 0
     private var qualityTimer: Timer?
     private var statusTimer: Timer?
@@ -336,7 +343,7 @@ final class MainController: NSObject {
             doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor)
         ])
 
-        for section in [headerCard(), bannerCard(), connectionCard(), mirrorCard(),
+        for section in [headerCard(), linkCard(), bannerCard(), connectionCard(), mirrorCard(),
                         controlsCard(), notificationsCard(), qualityCard(), logCard()] {
             doc.addArrangedSubview(section)
             section.widthAnchor.constraint(equalTo: doc.widthAnchor, constant: -36).isActive = true
@@ -351,6 +358,83 @@ final class MainController: NSObject {
         let made = label("Made by Ahas \u{00B7} with love for IU", .caption2,
                          color: .tertiaryLabelColor)
         return card(vstack([title, sub, made], spacing: 5))
+    }
+
+    /// The highlighted panel: which two devices are talking, over what, and how well.
+    private func linkCard() -> NSView {
+        let box = Card(frame: .zero)
+        box.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor
+        box.layer?.borderWidth = 1
+
+        linkMacLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        linkPhoneLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        linkPhoneLabel.alignment = .right
+        linkArrowLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+        linkArrowLabel.textColor = .controlAccentColor
+        linkArrowLabel.alignment = .center
+        linkDetailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        linkDetailLabel.textColor = .secondaryLabelColor
+        linkDetailLabel.alignment = .center
+        linkDetailLabel.lineBreakMode = .byWordWrapping
+        linkDetailLabel.maximumNumberOfLines = 2
+
+        let row = hstack([linkMacLabel, spacer(), linkArrowLabel, spacer(), linkPhoneLabel], spacing: 8)
+        let content = vstack([sectionTitle("Live connection"), row, linkDetailLabel], spacing: 8)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+            content.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -14),
+            content.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+            content.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12),
+            row.widthAnchor.constraint(equalTo: content.widthAnchor)
+        ])
+        refreshLinkCard()
+        return box
+    }
+
+    private func refreshLinkCard() {
+        linkMacLabel.stringValue = Host.current().localizedName ?? "This Mac"
+        guard let d = device else {
+            linkPhoneLabel.stringValue = "No phone"
+            linkArrowLabel.stringValue = "disconnected"
+            linkArrowLabel.textColor = .tertiaryLabelColor
+            linkDetailLabel.stringValue = "Plug in a cable, or paste the key from MirrorDock Link."
+            return
+        }
+
+        linkPhoneLabel.stringValue = d.model
+        linkArrowLabel.stringValue = "\u{2194} \(transportName(for: d))"
+        linkArrowLabel.textColor = .controlAccentColor
+
+        var parts: [String] = []
+        if let sample = lastSample {
+            parts.append(String(format: "%.0f ms", sample.rttMs))
+            parts.append(String(format: "%.1f Mbps link", sample.mbps))
+        }
+        if mirror.isRunning {
+            parts.append(String(format: "%.0f fps", liveFPS))
+            if skippedFrames > 0 { parts.append("\(skippedFrames) dropped") }
+            parts.append("\(currentPreset.size) px \u{00B7} \(currentPreset.bitrate) Mbps")
+        } else {
+            parts.append("\(currentPreset.name) preset") 
+        }
+        linkDetailLabel.stringValue = parts.joined(separator: "  \u{00B7}  ")
+    }
+
+    /// USB, local Wi-Fi, or a private VPN across the internet - the difference matters when
+    /// the picture is lagging.
+    private func transportName(for d: Device) -> String {
+        guard d.isWireless else { return "USB" }
+        let host = d.serial.split(separator: ":").first.map(String.init) ?? ""
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        if octets.count == 4, octets[0] == 100, octets[1] >= 64, octets[1] <= 127 {
+            return "Internet"
+        }
+        if octets.count == 4, octets[0] == 10 || octets[0] == 192 || octets[0] == 172 {
+            return "Wi-Fi"
+        }
+        return "Network"
     }
 
     private func connectionCard() -> NSView {
@@ -748,6 +832,7 @@ final class MainController: NSObject {
         }
         view.needsLayout = true
         view.needsDisplay = true
+        refreshLinkCard()
         if notifySwitch.state == .on, let d { notifications.start(serial: d.serial) }
         updateButtons()
     }
@@ -841,7 +926,9 @@ final class MainController: NSObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isPreparingMirror = false
+                self.lastSample = sample
                 self.applyPreset(preset)
+                self.refreshLinkCard()
                 self.appendLog("link \(sample.summary) -> \(preset.name): "
                     + "\(preset.size) px, \(preset.bitrate) Mbps, \(preset.fps) fps\n")
                 self.beginMirror(for: d)
@@ -962,6 +1049,7 @@ final class MainController: NSObject {
             : (fps >= Double(target) * 0.6 ? .systemOrange : .systemRed)
         fpsBadge.stringValue = String(format: "%.0f fps", fps)
         fpsBadge.textColor = colour
+        refreshLinkCard()
     }
 
     /// Called every five seconds while a mirror runs. Steps the quality down when the picture
@@ -1020,13 +1108,19 @@ final class MainController: NSObject {
     private func announceToPhone(_ state: String) {
         guard let serial = device?.serial else { return }
         let host = Host.current().localizedName ?? "Mac"
+        let transport = transportName(for: device!)
+        let fps = String(format: "%.0f", liveFPS)
+        let latency = lastSample.map { String(format: "%.0f", $0.rttMs) } ?? ""
         DispatchQueue.global(qos: .utility).async {
             // The component is named explicitly: an implicit broadcast can be dropped, and
             // this one only has to reach the companion app.
             _ = Adb.run(["-s", serial, "shell", "am", "broadcast",
                          "-n", "app.mirrordock.link/.StatusReceiver",
                          "-a", "app.mirrordock.link.STATUS",
-                         "--es", "host", host, "--es", "state", state])
+                         "--es", "host", host, "--es", "state", state,
+                         "--es", "transport", transport,
+                         "--es", "fps", fps,
+                         "--es", "latency", latency])
         }
     }
 

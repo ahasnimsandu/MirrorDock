@@ -21,10 +21,16 @@ public class StatusReceiver extends BroadcastReceiver {
         if (intent == null || !ACTION.equals(intent.getAction())) return;
         String host = intent.getStringExtra("host");
         String state = intent.getStringExtra("state");
+        String transport = intent.getStringExtra("transport");
+        String fps = intent.getStringExtra("fps");
+        String latency = intent.getStringExtra("latency");
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putString("host", host == null ? "" : host)
                 .putString("state", state == null ? "" : state)
+                .putString("transport", transport == null ? "" : transport)
+                .putString("fps", fps == null ? "" : fps)
+                .putString("latency", latency == null ? "" : latency)
                 .putLong("at", System.currentTimeMillis())
                 .apply();
     }

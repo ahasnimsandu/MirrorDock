@@ -62,11 +62,19 @@ enum LinkQuality {
 
     /// Picks the best preset the link can carry without dropping frames.
     ///
-    /// The video bitrate has to fit in roughly half of what the transport manages, because
-    /// scrcpy's stream runs alongside ADB control traffic and Wi-Fi retries take their cut.
+    /// Calibrated on the SM-A205F over Wi-Fi, with the screen actively redrawing:
+    ///
+    ///   720p   4 Mbps  30 fps cap  -> 23-26 fps
+    ///   1024p  8 Mbps  60 fps cap  -> 41-43 fps
+    ///   1280p 16 Mbps  60 fps cap  -> 38-42 fps
+    ///
+    /// The transfer probe reports about 8 Mbps on this link even though it carries a 16 Mbps
+    /// stream, because `adb exec-out` is bounded by shell overhead rather than by the radio.
+    /// So the probe is treated as a floor, not a ceiling, and these thresholds sit well below
+    /// the bitrate each preset actually sends.
     static func preset(for sample: LinkSample) -> Preset {
-        if sample.mbps >= 14, sample.rttMs < 40 { return sharp }
-        if sample.mbps >= 7 { return balanced }
+        if sample.mbps >= 6, sample.rttMs < 25 { return sharp }
+        if sample.mbps >= 2.5 { return balanced }
         return fast
     }
 

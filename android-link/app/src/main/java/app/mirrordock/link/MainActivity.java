@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private TextView keyValue;
     private TextView notifyValue;
     private TextView statusValue;
+    private TextView linkValue;
 
     private final Handler ticker = new Handler(Looper.getMainLooper());
     private final Runnable statusTick = new Runnable() {
@@ -162,8 +163,10 @@ public class MainActivity extends Activity {
         hero.setLayoutParams(heroLp);
         statusValue = text("Not connected to a Mac", 19, bright, true);
         hero.addView(statusValue);
-        hero.addView(text("Open MirrorDock on the Mac and connect with this phone's key.",
-                12, dim, false));
+        linkValue = text("Open MirrorDock on the Mac and connect with this phone's key.",
+                12, dim, false);
+        linkValue.setPadding(0, dp(6), 0, 0);
+        hero.addView(linkValue);
         root.addView(hero);
 
         // Connection card
@@ -366,11 +369,32 @@ public class MainActivity extends Activity {
         String host = shared.getString("host", "");
         String state = shared.getString("state", "");
         boolean live = System.currentTimeMillis() - at < 30_000 && "connected".equals(state);
-        if (statusValue == null) return;
+        if (statusValue == null || linkValue == null) return;
         statusValue.setText(live && !host.isEmpty()
                 ? "Connected to " + host
                 : "Not connected to a Mac");
         statusValue.setTextColor(Color.parseColor(live ? "#4ADE80" : "#FFFFFF"));
+
+        if (live) {
+            String transport = shared.getString("transport", "");
+            String fps = shared.getString("fps", "");
+            String latency = shared.getString("latency", "");
+            StringBuilder detail = new StringBuilder();
+            if (!transport.isEmpty()) detail.append(transport);
+            if (!latency.isEmpty() && !"0".equals(latency)) {
+                if (detail.length() > 0) detail.append("  ·  ");
+                detail.append(latency).append(" ms");
+            }
+            if (!fps.isEmpty() && !"0".equals(fps)) {
+                if (detail.length() > 0) detail.append("  ·  ");
+                detail.append(fps).append(" fps");
+            }
+            linkValue.setText(detail.length() > 0
+                    ? "Mirroring now  ·  " + detail
+                    : "Mirroring now");
+        } else {
+            linkValue.setText("Open MirrorDock on the Mac and connect with this phone's key.");
+        }
     }
 
     private boolean notificationsAllowed() {

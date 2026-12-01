@@ -24,6 +24,7 @@ Nothing is patched, nothing is rooted, no account is needed.
 |---|---|
 | **Adaptive quality** | Measures the link before connecting — round-trip time plus real throughput — then picks Fast, Balanced or Sharp. While you mirror it watches scrcpy's own framerate and dropped-frame counter and steps down before you notice stutter. |
 | **Live framerate** | The actual fps is on screen next to the connection badge, so "is it lagging?" has a number. |
+| **Live connection panel** | A highlighted panel names both devices, the transport (USB, Wi-Fi or Internet), latency, measured throughput, fps, dropped frames and the current resolution and bitrate — the same summary appears on the phone. |
 | **Phone notifications on the Mac** | Android notifications arrive as macOS notifications with the app name, over the same ADB link. No cloud, no account. |
 | **One short key** | The phone app shows a 20-character key. Paste it on the Mac and it connects — the key carries the phone's addresses, so there is nothing to look up. |
 | **Cable-free** | USB once, then Wi-Fi forever. Automatic Wi-Fi failover if the cable is pulled mid-session. |
@@ -35,7 +36,7 @@ Nothing is patched, nothing is rooted, no account is needed.
 
 ## Install
 
-Download **`MirrorDock-2.0.2.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
+Download **`MirrorDock-2.1.0.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
 open it, and drag MirrorDock into Applications. Everything it needs — `adb`, `scrcpy`, its
 shared libraries and the device-side server — is inside the app. No Homebrew, no terminal.
 
