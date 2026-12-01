@@ -199,6 +199,10 @@ final class MainController: NSObject {
         split.orientation = .horizontal
         split.alignment = .top
         split.spacing = 22
+        // Without .fill the right column keeps its intrinsic width and leaves a dead gap
+        // down the right-hand side of the window.
+        split.distribution = .fill
+        right.setContentHuggingPriority(.init(1), for: .horizontal)
         split.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(split)
 
@@ -746,7 +750,7 @@ final class MainController: NSObject {
                               stage, placeRow, caption], spacing: 12)
         content.alignment = .centerX
         content.translatesAutoresizingMaskIntoConstraints = false
-        stage.widthAnchor.constraint(equalToConstant: 196).isActive = true
+        stage.widthAnchor.constraint(equalToConstant: 340).isActive = true
         stage.aspectConstraint().isActive = true
         placeRow.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
 
@@ -1049,6 +1053,28 @@ final class MainController: NSObject {
             d.set(true, forKey: "autoMinimize")
             d.set(5, forKey: "settingsVersion")
         }
+        // The old adaptive controller stepped quality down while the phone was idle and then
+        // stored it, so machines that ran it are left on 720 px / 30 fps / 4 Mbps. Reset to
+        // the balanced preset once now that the thresholds are measured correctly.
+        if d.integer(forKey: "settingsVersion") < 6 {
+            // Only the exact signature of the old step-down, so a deliberately chosen
+            // preset is left alone.
+            if d.integer(forKey: "maxSize") == 720, d.integer(forKey: "maxFps") == 30 {
+                d.set(1024, forKey: "maxSize")
+                d.set(8, forKey: "bitrate")
+                d.set(60, forKey: "maxFps")
+            }
+            d.set(6, forKey: "settingsVersion")
+            // The controls were already filled from the old values above.
+            let size = d.integer(forKey: "maxSize").nonZeroOr(1024)
+            let bitrate = d.integer(forKey: "bitrate").nonZeroOr(8)
+            let fps = d.integer(forKey: "maxFps").nonZeroOr(60)
+            sizePopup.selectItem(at: Self.sizes.firstIndex(of: size) ?? 1)
+            bitratePopup.selectItem(at: Self.bitrates.firstIndex(of: bitrate) ?? 1)
+            fpsPopup.selectItem(at: Self.fpsValues.firstIndex(of: fps) ?? 1)
+            presetControl.selectedSegment =
+                Self.presets.firstIndex(where: { $0 == (size, bitrate, fps) }) ?? -1
+        }
 
         let codec = d.string(forKey: "audioCodec") ?? "aac"
         audioCodecPopup.selectItem(at: Self.audioCodecs.firstIndex(of: codec) ?? 0)
@@ -1142,6 +1168,24 @@ final class MainController: NSObject {
         logView.scrollToEndOfDocument(nil)
     }
 
+    /// The frame the mirror is fitted into, when pinning is on.
+    ///
+    /// The preview cannot be allowed to decide that the mirror should be tiny: on a small
+    /// window the phone frame comes out under 260 points wide, and pinning to that produced
+    /// a postage-stamp mirror. Below that width the mirror opens at its own size instead.
+    private var pinFrame: MirrorFrame? {
+        guard fitSwitch.state == .on, let frame = stage.mirrorFrame() else { return nil }
+        guard frame.width >= 260 else { return nil }
+        // The frame is a place on the display, so it has to actually be on the display: the
+        // phone preview lives in a scrolling column and its rectangle moves with the scroll.
+        let screen = (view.window?.screen ?? NSScreen.main)?.frame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let inside = frame.x >= 0 && frame.y >= 0
+            && frame.x + frame.width <= Int(screen.width)
+            && frame.y + frame.height <= Int(screen.height)
+        return inside ? frame : nil
+    }
+
     private var options: MirrorOptions {
         MirrorOptions(
             maxSize: Self.sizes[max(0, sizePopup.indexOfSelectedItem)],
@@ -1154,7 +1198,7 @@ final class MainController: NSObject {
             alwaysOnTop: onTopSwitch.state == .on,
             fullscreen: false,
             stayAwake: awakeSwitch.state == .on,
-            frame: fitSwitch.state == .on ? stage.mirrorFrame() : nil
+            frame: pinFrame
         )
     }
 
@@ -1272,6 +1316,12 @@ final class MainController: NSObject {
             }
             Adb.key(d.serial, "KEYCODE_WAKEUP")
             appendLog("Unlock the phone if its lock screen is showing; Android 11 requires an unlocked device for sound.\n")
+        }
+        // Bring the phone preview on screen first: the mirror is placed at that rectangle's
+        // position on the display, and the preview sits in a scrolling column.
+        if fitSwitch.state == .on {
+            stage.scrollToVisible(stage.bounds)
+            view.window?.displayIfNeeded()
         }
         let frame = options.frame
         appendLog("--- \(d.model) over \(d.transport) ---\n")
