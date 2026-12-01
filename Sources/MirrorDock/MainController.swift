@@ -777,7 +777,8 @@ final class MainController: NSObject {
         // mirrored, and the device is held awake so the link cannot sleep. Both are fixed,
         // so there is nothing here to get into a wrong state.
         let screenNote = label("The phone's screen is switched off while it is mirrored, and the "
-                               + "phone is kept awake so the connection cannot drop.",
+                               + "\u{201C}stay on while plugged in\u{201D} setting is cleared so it "
+                               + "cannot stay lit on the cable.",
                                .caption1, color: .tertiaryLabelColor)
 
         let presets = vstack([presetControl, label("Smooth saves data, Balanced is the everyday "
@@ -1187,7 +1188,6 @@ final class MainController: NSObject {
             turnScreenOff: true,
             alwaysOnTop: onTopSwitch.state == .on,
             fullscreen: false,
-            stayAwake: true,
             frame: pinFrame
         )
     }
@@ -1317,6 +1317,12 @@ final class MainController: NSObject {
         skippedFrames = 0
         slowWindows = 0
         linkTroubleReported = false
+        // Android's "stay on while plugged in" keeps the display lit whenever a cable is
+        // attached, and earlier builds set it through scrcpy's --stay-awake. It is cleared
+        // explicitly so the phone cannot sit there with its screen on while connected.
+        _ = Adb.run(["-s", d.serial, "shell", "settings", "put", "global",
+                     "stay_on_while_plugged_in", "0"])
+
         // Android 11 will not begin audio capture on a locked screen. Wake it, start, and
         // scrcpy switches the display straight back off - verified on this phone: the screen
         // goes dark and the AAC stream still starts.

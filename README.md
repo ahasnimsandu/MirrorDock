@@ -39,7 +39,7 @@ Nothing is patched, nothing is rooted, no account is needed.
 
 ## Install
 
-Download **`MirrorDock-2.2.4.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
+Download **`MirrorDock-2.2.5.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
 open it, and drag MirrorDock into Applications. Everything it needs — `adb`, `scrcpy`, its
 shared libraries and the device-side server — is inside the app. No Homebrew, no terminal.
 

@@ -23,7 +23,6 @@ struct MirrorOptions {
     var turnScreenOff: Bool
     var alwaysOnTop: Bool
     var fullscreen: Bool
-    var stayAwake: Bool
     /// When set, the mirror opens borderless and fitted to this rectangle (the phone frame).
     var frame: MirrorFrame?
 }
@@ -103,7 +102,9 @@ final class Mirror {
         }
         if options.turnScreenOff { args.append("--turn-screen-off") }
         if options.alwaysOnTop { args.append("--always-on-top") }
-        if options.stayAwake { args.append("--stay-awake") }
+        // Deliberately no --stay-awake: it works by setting Android's "stay on while plugged
+        // in" to 7, which lights the phone's screen whenever a cable is attached - the exact
+        // opposite of what this app is for - and it survives the end of the session.
 
         // Fitted mode: a normal window (title bar and borders kept, so it can be dragged
         // and closed) sized and placed over the phone frame.
