@@ -48,6 +48,9 @@ final class MainController: NSObject {
 
     // Remote pairing key copied from the phone app.
     private let keyField = NSTextField(string: "")
+    /// Says what the last key attempt did. Without this the button looked dead, because a
+    /// successful connect changed nothing visible and a bad key only wrote to the log.
+    private let keyStatus = NSTextField(labelWithString: "")
 
     // Notifications
     private let notifySwitch = NSButton(checkboxWithTitle: "Send phone notifications here",
@@ -178,6 +181,9 @@ final class MainController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowDidMove(_:)),
             name: NSWindow.didMoveNotification, object: nil)
+
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        appendLog("MirrorDock \(version) started. Log file: \(MirrorLog.url.path)\n")
     }
 
     // ---------------------------------------------------------------- helpers
@@ -401,8 +407,14 @@ final class MainController: NSObject {
         let keyRow = hstack([keyField, pasteButton, keyButton], spacing: 8)
         keyField.widthAnchor.constraint(equalToConstant: 176).isActive = true
 
+        keyStatus.font = .systemFont(ofSize: 10)
+        keyStatus.textColor = .tertiaryLabelColor
+        keyStatus.lineBreakMode = .byWordWrapping
+        keyStatus.maximumNumberOfLines = 2
+        keyStatus.stringValue = "Paste the key from MirrorDock Link, then press Connect with key."
+
         return card(vstack([sectionTitle("Wireless & remote"), row1, note, row2, keyRow,
-                            row3, remoteGuide], spacing: 8))
+                            keyStatus, row3, remoteGuide], spacing: 8))
     }
 
     private func mirrorCard() -> NSView {
@@ -761,6 +773,7 @@ final class MainController: NSObject {
                 + "Mirroring continues without sound.\n"
         }
         logView.string += text
+        MirrorLog.append(text)
         if logView.string.count > 24_000 {
             logView.string = String(logView.string.suffix(14_000))
         }
@@ -1157,6 +1170,11 @@ final class MainController: NSObject {
         }
     }
 
+    private func setKeyStatus(_ text: String, tone: NSColor) {
+        keyStatus.stringValue = text
+        keyStatus.textColor = tone
+    }
+
     @objc private func pasteKey() {
         guard let text = NSPasteboard.general.string(forType: .string),
               !text.isEmpty else {
@@ -1170,32 +1188,51 @@ final class MainController: NSObject {
     /// Connects using the short key the phone app shows, trying the private VPN address
     /// first, then the local network.
     @objc private func connectWithKey() {
-        guard let endpoints = PairKey.decode(keyField.stringValue) else {
-            appendLog("\nThat key is not valid. Copy it again from MirrorDock Link on the phone.\n")
+        let raw = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            setKeyStatus("The key field is empty. Press Paste, or type the 20-character key from MirrorDock Link.",
+                         tone: .systemOrange)
+            return
+        }
+        guard let endpoints = PairKey.decode(raw) else {
+            let compact = raw.filter { $0.isLetter || $0.isNumber }
+            setKeyStatus("That key is not valid (\(compact.count) characters read). Copy it from MirrorDock Link and press Paste. ",
+                         tone: .systemRed)
             return
         }
         let candidates = endpoints.candidates
         guard !candidates.isEmpty else {
-            appendLog("\nThe key has no addresses. Open MirrorDock Link on the phone and copy it again.\n")
+            setKeyStatus("The key has no addresses in it. Open MirrorDock Link on the phone and copy it again.",
+                         tone: .systemRed)
             return
         }
+
+        setKeyStatus("Connecting to \(candidates.joined(separator: " then "))…", tone: .secondaryLabelColor)
         appendLog("\nkey: \(PairKey.describe(endpoints)) - trying \(candidates.joined(separator: ", "))\n")
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             for candidate in candidates {
-                let message = Adb.connect(candidate)
-                let connected = Adb.attachedSerials().contains(candidate)
+                let reachable = Adb.reachable(candidate)
+                let message = reachable ? Adb.connect(candidate) : "no answer on that port"
+                let connected = reachable && Adb.attachedSerials().contains(candidate)
+
                 DispatchQueue.main.async {
-                    self?.appendLog("\(candidate): \(message)\n")
+                    guard let self else { return }
+                    self.appendLog("\(candidate): \(message)\n")
                     if connected {
-                        self?.addressField.stringValue = candidate
-                        self?.monitor.refresh()
+                        self.addressField.stringValue = candidate
+                        self.setKeyStatus("Connected to \(candidate). The phone is in the list now.",
+                                          tone: .systemGreen)
+                        self.monitor.refresh()
                     }
                 }
                 if connected { return }
             }
             DispatchQueue.main.async {
-                self?.appendLog("No address in the key answered. Keep MirrorDock Link switched on, and for a phone\n"
-                    + "far away keep the private network (Tailscale) connected on both devices.\n")
+                guard let self else { return }
+                self.setKeyStatus("No address in the key answered. Check that MirrorDock Link is installed and the phone is\n"
+                    + "on Wi-Fi; for a phone far away, keep Tailscale connected on both devices.",
+                    tone: .systemOrange)
             }
         }
     }
@@ -1256,4 +1293,53 @@ final class MainController: NSObject {
 
 private extension Int {
     func nonZeroOr(_ fallback: Int) -> Int { self == 0 ? fallback : self }
+}
+
+/// Mirrors the in-app output to ~/Library/Logs/MirrorDock.log.
+///
+/// The window shows a log, but it scrolls and it is gone when the app quits, which makes a
+/// report of "the button did nothing" impossible to diagnose. Writes are coalesced on a
+/// background queue and the file is capped so it cannot grow without limit.
+enum MirrorLog {
+
+    static let url: URL = {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let directory = library.appendingPathComponent("Logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("MirrorDock.log")
+    }()
+
+    private static let queue = DispatchQueue(label: "app.mirrordock.log")
+    private static var pending = ""
+    private static var scheduled = false
+
+    static func append(_ text: String) {
+        queue.async {
+            pending += text
+            guard !scheduled else { return }
+            scheduled = true
+            queue.asyncAfter(deadline: .now() + 0.5) { flush() }
+        }
+    }
+
+    private static func flush() {
+        let text = pending
+        pending = ""
+        scheduled = false
+        guard !text.isEmpty else { return }
+
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "[\(stamp)] " + text
+        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
+           size > 1_000_000 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
+        }
+    }
 }
