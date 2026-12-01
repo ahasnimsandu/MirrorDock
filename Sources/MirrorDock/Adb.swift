@@ -94,6 +94,26 @@ enum Adb {
         return data
     }
 
+    /// A serial plus the state adb reports for it, so the UI can ask for a tap on the phone
+    /// when it is "unauthorized" instead of just showing nothing.
+    struct AttachedDevice {
+        let serial: String
+        let state: String
+    }
+
+    static func attachedStates() -> [AttachedDevice] {
+        var found: [AttachedDevice] = []
+        for line in run(["devices"]).out.split(separator: "\n") {
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard parts.count >= 2 else { continue }
+            let serial = parts[0].trimmingCharacters(in: .whitespaces)
+            let state = parts[1].trimmingCharacters(in: .whitespaces)
+            guard !serial.isEmpty, serial != "List of devices attached" else { continue }
+            found.append(AttachedDevice(serial: serial, state: state))
+        }
+        return found
+    }
+
     /// Serials of devices in the "device" state (not "unauthorized" or "offline").
     static func attachedSerials() -> [String] {
         var serials: [String] = []
@@ -205,7 +225,71 @@ enum Adb {
             || result.status == 0
     }
 
+    /// A plain TCP connect with a deadline.
+    ///
+    /// `adb connect` has no timeout of its own and sits for around 75 seconds on an address
+    /// that never answers, which would freeze a key that carries several candidates. Probing
+    /// the port first keeps every attempt under about a second.
+    static func reachable(_ host: String, port: Int, timeout: TimeInterval = 1.2) -> Bool {
+        var hints = addrinfo(ai_flags: 0, ai_family: AF_INET, ai_socktype: SOCK_STREAM,
+                             ai_protocol: 0, ai_addrlen: 0, ai_canonname: nil,
+                             ai_addr: nil, ai_next: nil)
+        var info: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &info) == 0, let first = info else {
+            return false
+        }
+        defer { freeaddrinfo(info) }
+        guard let address = first.pointee.ai_addr, first.pointee.ai_addrlen > 0 else { return false }
+
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+
+        let flags = Darwin.fcntl(fd, F_GETFL, 0)
+        _ = Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+
+        let result = Darwin.connect(fd, address, first.pointee.ai_addrlen)
+        if result == 0 { return true }
+        guard errno == EINPROGRESS else { return false }
+
+        var writeSet = fd_set()
+        // fd_set is a fixed 1024-bit bitmap on Darwin; a descriptor that large cannot be
+        // tested with select(), and failing open here is harmless - adb still tries.
+        guard fd < FD_SETSIZE else { return true }
+        withUnsafeMutablePointer(to: &writeSet) { pointer in
+            let raw = UnsafeMutableRawPointer(pointer)
+            raw.initializeMemory(as: UInt8.self, repeating: 0, count: MemoryLayout<fd_set>.size)
+        }
+        let byteIndex = Int(fd) / 8
+        withUnsafeMutablePointer(to: &writeSet) { pointer in
+            let raw = UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: UInt8.self)
+            raw[byteIndex] |= UInt8(1 << (Int(fd) % 8))
+        }
+
+        var timeoutValue = timeval(tv_sec: Int(timeout),
+                                   tv_usec: Int32((timeout - Double(Int(timeout))) * 1_000_000))
+        let ready = Darwin.select(fd + 1, nil, &writeSet, nil, &timeoutValue)
+        guard ready > 0 else { return false }
+
+        var soError: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard Darwin.getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &length) == 0 else { return false }
+        return soError == 0
+    }
+
+    /// True when "host:port" answers a TCP connection right now.
+    static func reachable(_ hostPort: String, timeout: TimeInterval = 1.2) -> Bool {
+        let parts = hostPort.split(separator: ":")
+        guard parts.count == 2, let port = Int(parts[1]) else { return false }
+        return reachable(String(parts[0]), port: port, timeout: timeout)
+    }
+
     static func connect(_ hostPort: String) -> String {
+        // A phone that is off, asleep or behind a closed port would otherwise hold this call
+        // for 75 seconds before adb gives up.
+        guard reachable(hostPort) else {
+            return "cannot reach \(hostPort) - no answer on that port"
+        }
         // adb exits immediately; give adbd a moment to come back up after tcpip mode.
         Thread.sleep(forTimeInterval: 1.2)
         let first = run(["connect", hostPort])
@@ -259,5 +343,21 @@ enum Adb {
     /// Returns adbd to USB-only mode and closes the wireless link.
     static func backToUsb() -> String {
         run(["usb"]).combined
+    }
+
+    // ---------------------------------------------------------- reverse port
+
+    /// Maps a port on the phone's loopback to the same port on this Mac. The phone app dials
+    /// 127.0.0.1 and the traffic arrives here, which is how notifications travel without any
+    /// server or extra network permission.
+    @discardableResult
+    static func setReverse(_ serial: String, devicePort: Int) -> Bool {
+        let result = run(["-s", serial, "reverse", "tcp:\(devicePort)", "tcp:\(devicePort)"])
+        let combined = result.combined.lowercased()
+        return result.status == 0 && !combined.contains("error") && !combined.contains("fail")
+    }
+
+    static func removeReverse(_ serial: String, devicePort: Int) {
+        _ = run(["-s", serial, "reverse", "--remove", "tcp:\(devicePort)"])
     }
 }

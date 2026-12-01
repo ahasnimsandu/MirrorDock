@@ -9,20 +9,23 @@ APP="$ROOT/MirrorDock.app"
 BIN="$APP/Contents/MacOS/MirrorDock"
 SDK="$(xcrun --show-sdk-path)"
 
-echo "[1/5] compile"
+echo "[1/6] compile"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O \
   -target arm64-apple-macosx13.0 \
   -sdk "$SDK" \
   Sources/MirrorDock/Adb.swift \
+  Sources/MirrorDock/PairKey.swift \
+  Sources/MirrorDock/LinkQuality.swift \
+  Sources/MirrorDock/NotificationBridge.swift \
   Sources/MirrorDock/Mirror.swift \
   Sources/MirrorDock/PhoneStageView.swift \
   Sources/MirrorDock/MainController.swift \
   Sources/MirrorDock/main.swift \
   -o "$BIN"
 
-echo "[2/4] bundle Android tools"
+echo "[2/6] bundle Android tools"
 mkdir -p "$APP/Contents/Helpers"
 cp -L "$(command -v adb)" "$APP/Contents/Helpers/adb"
 cp -L "$(command -v scrcpy)" "$APP/Contents/Helpers/scrcpy"
@@ -50,7 +53,7 @@ while ((${#queue[@]})); do
 done
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/Helpers/scrcpy" 2>/dev/null || true
 
-echo "[3/5] create app icon"
+echo "[3/6] create app icon"
 iconset="$ROOT/.build/MirrorDock.iconset"
 mkdir -p "$iconset"
 sips -s format png Resources/AppIcon.svg --out "$iconset/icon_512x512@2x.png" >/dev/null
@@ -63,7 +66,7 @@ for size in 32 64 256 512; do
 done
 iconutil -c icns "$iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
-echo "[4/5] Info.plist"
+echo "[4/6] Info.plist"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,8 +78,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>MirrorDock</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleShortVersionString</key><string>1.5.9</string>
-    <key>CFBundleVersion</key><string>16</string>
+    <key>CFBundleShortVersionString</key><string>2.0.0</string>
+    <key>CFBundleVersion</key><string>20</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSLocalNetworkUsageDescription</key><string>MirrorDock discovers and connects to your Android phone over your local Wi-Fi network.</string>
     <key>NSBonjourServices</key>
@@ -91,10 +94,23 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "[5/5] ad-hoc sign"
+echo "[5/6] ad-hoc sign"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
+
+echo "[6/6] disk image"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+STAGE="$ROOT/.build/dmg"
+DMG="$ROOT/MirrorDock-$VERSION.dmg"
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+rm -f "$DMG"
+hdiutil create -quiet -volname "MirrorDock" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 
 echo
 echo "Bundle: $APP"
 du -sh "$APP"
+echo "Image:  $DMG"
+du -sh "$DMG"

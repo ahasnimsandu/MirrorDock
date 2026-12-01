@@ -1,169 +1,158 @@
 # MirrorDock
 
-**Your Android phone on your Mac, inside a phone-shaped frame — over USB or with no cable at all.**
+**Your Android phone, on your Mac — over USB, Wi-Fi, or from the other side of the world.**
 
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black)
+![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-blue)
 ![scrcpy 5.x](https://img.shields.io/badge/scrcpy-5.x-blue)
 ![no root](https://img.shields.io/badge/root-not%20required-brightgreen)
 ![license MIT](https://img.shields.io/badge/license-MIT-green)
 
-MirrorDock is a small native macOS app that drives [scrcpy](https://github.com/Genymobile/scrcpy)
-for you: it finds your phone, connects over USB or Wi-Fi, and pins the mirror to a
-phone-shaped bezel so it reads like a device on your desk instead of a loose window.
+MirrorDock is a small native macOS app that turns a cheap Android phone into a second
+screen on your desk. It drives [scrcpy](https://github.com/Genymobile/scrcpy) for you:
+it finds the phone, keeps the connection alive, tunes the picture to your network, forwards
+notifications to macOS, and pins the mirror into a phone-shaped frame so it reads like a
+device instead of a loose window.
 
-Nothing is installed on the phone. No root, no bootloader unlock, no patched apps.
+Nothing is patched, nothing is rooted, no account is needed.
+
+---
+
+## What it does
+
+| | |
+|---|---|
+| **Adaptive quality** | Measures the link before connecting — round-trip time plus real throughput — then picks Fast, Balanced or Sharp. While you mirror it watches scrcpy's own framerate and dropped-frame counter and steps down before you notice stutter. |
+| **Live framerate** | The actual fps is on screen next to the connection badge, so "is it lagging?" has a number. |
+| **Phone notifications on the Mac** | Android notifications arrive as macOS notifications with the app name, over the same ADB link. No cloud, no account. |
+| **One short key** | The phone app shows a 20-character key. Paste it on the Mac and it connects — the key carries the phone's addresses, so there is nothing to look up. |
+| **Cable-free** | USB once, then Wi-Fi forever. Automatic Wi-Fi failover if the cable is pulled mid-session. |
+| **Phone side knows** | The companion app says "Connected to *your Mac*" while a session is live. |
+| **Audio that works** | AAC through the phone's hardware encoder with a deeper buffer — the default Opus path on a low-end phone crackles. |
+| **Drag it anywhere** | The mirror is a normal window with a title bar; pin it to the frame and it follows the app window when you move it. |
 
 ---
 
 ## Install
 
-Download the latest **macOS arm64 DMG** from
-[Releases](https://github.com/ahasnimsandu/MirrorDock/releases), open it, and drag
-MirrorDock to Applications. The DMG includes ADB and scrcpy; Homebrew is not required.
-Because the build is ad-hoc signed, macOS may quarantine it:
+Download **`MirrorDock-2.0.0.dmg`** from [Releases](https://github.com/ahasnimsandu/MirrorDock/releases),
+open it, and drag MirrorDock into Applications. Everything it needs — `adb`, `scrcpy`, its
+shared libraries and the device-side server — is inside the app. No Homebrew, no terminal.
+
+The build is ad-hoc signed, so the first launch needs one command:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/MirrorDock.app
 ```
 
-Requires macOS 13 or newer.
+Requires macOS 13 or later on Apple Silicon. The bundled tools are arm64.
+
+**Optional but recommended:** install `MirrorDockLink.apk` on the phone. It shows the pairing
+key, the addresses, and the notification switch. Mirroring itself works without it.
 
 ---
 
 ## Quick start
 
-### Over USB
+1. **Phone:** Settings → About phone → tap *Build number* 7×, then Developer options →
+   **USB debugging**.
+2. **Plug in.** Android asks *"Allow USB debugging?"* — tap **Allow**. MirrorDock shows a
+   banner with these exact steps if the phone is waiting for the tap. **USB tethering is not
+   needed**; only debugging access.
+3. **MirrorDock → Start mirroring.** It measures the link, picks a preset and opens the phone.
 
-1. On the phone: **Settings → About phone → tap Build number 7×**, then
-   **Developer options → USB debugging**.
-2. Plug it in and tap **Allow** on the phone.
-3. Open MirrorDock — the phone appears in the frame. Press **Start mirroring**.
-
-### Then go cable-free (one time, over USB)
-
-Press **Enable over Wi-Fi**, or simply start a USB mirror: MirrorDock prepares ADB over
-Wi-Fi as a fallback. The phone serves ADB on port 5555. If the USB mirror drops while the
-wireless ADB link is already connected, MirrorDock continues over Wi-Fi automatically.
-**Find phone over Wi-Fi** reconnects by itself —
-it asks adb's mDNS backend what's on the network, so there is no IP to type:
-
-```
-$ adb mdns services
-adb-R58M66S6QHX   _adb._tcp   192.168.8.160:5555
-```
-
-If the first wireless connection fails with a stale ADB transport, MirrorDock restarts its
-ADB server and retries automatically. The Mac and phone must still be on a network that
-allows devices to communicate with each other; guest Wi-Fi may block peer connections.
-ADB over Wi-Fi on port 5555 is unencrypted. Use a trusted private network and press
-**Back to USB** when finished.
-
-### If the phone was never paired, or after a reboot
-
-Android forgets the TCP port on reboot. Either plug in once more, or turn on
-**Developer options → Wireless debugging** and use the pairing row with the 6-digit code.
-After the first pairing the Mac is remembered.
+Then, for no cable at all: press **Enable over Wi-Fi** once while the cable is attached.
+Unplug. From then on, paste the key (or the address) and connect.
 
 ---
 
-## Borders, the frame, and moving windows
+## Connecting from far away
 
-The mirror is an ordinary macOS window: title bar, close button, resizable, draggable.
+The key contains the phone's local address and, when present, its private VPN address.
+Both devices need a route to each other; that is what makes a remote connection fast instead
+of a video stream squeezed through a relay.
 
-That is what you get by default - scrcpy's normal window at its natural size.
+**Recommended: Tailscale** (free for personal use, direct WireGuard link, no port
+forwarding, typically 20–60 ms across a country).
 
-Tick **Pin the mirror to the phone frame** and MirrorDock sizes it onto the device frame
-instead. The title bar stays; only the video content is placed at the frame's screen
-rectangle, measured by reading the window server back:
+1. Install Tailscale on the phone and on the Mac, sign into the same account.
+2. Open MirrorDock Link on the phone and copy the key — it now includes the `100.x` address.
+3. Paste the key in MirrorDock and press **Connect with key**.
 
-```
-$ scrcpy --window-x 120 --window-y 200 --window-width 280 --window-height 607
-asked for: x=120 y=200 w=280 h=607
-owner=scrcpy x=120 y=168 w=280 h=639    # video at y=200, title bar adds 32 px above
-```
+The key is decoded locally; nothing is uploaded anywhere. If you prefer a plain network,
+type `ip:5555` in the address field instead — but never forward port 5555 to the public
+internet, because ADB over TCP does not re-authenticate.
 
-So the video still lands exactly on the frame, and the window is 32 px taller than the frame
-because of its title bar.
-
-While pinned, dragging the *app* window re-fits the mirror about half a second after you let
-go, which restarts scrcpy and blinks the video briefly. **Re-fit** forces it immediately.
-
----
-
-## Controls
-
-| | |
-|---|---|
-| Home / Back / Recents | navigation keys |
-| Wake | wake the screen |
-| Rotate | toggle device orientation |
-| Vol − / Vol + | volume keys |
-| Shot | save a screenshot to the Mac |
-| Fast / Balanced / Sharp | max size, bitrate and frame-rate presets |
-
-The phone screen is turned off while mirroring by default, which saves battery and keeps the
-mirror live — the video keeps streaming. Uncheck **Turn the phone screen off** to change it.
+**What MirrorDock will not do:** it does not run its own relay server, and it cannot. A
+relay would put every frame through a third party, which is exactly the lag you do not want.
+Direct routes are the fast ones.
 
 ---
 
-## Companion app (optional)
+## Phone app
 
-`MirrorDockLink.apk` in the release is a tiny phone-side helper. It shows the phone's LAN
-address, copies it, and opens the exact Wireless debugging screen so you don't hunt through
-menus. It needs no permissions beyond reading the Wi-Fi state.
+`MirrorDockLink.apk` shows:
 
-**It cannot switch Wireless debugging on for you, and neither can any other app.** That is a
+- **Connection status** — "Connected to *Mac name*" while a session is live.
+- **Pairing key** — 20 characters, copyable.
+- **Addresses** — local and private VPN, with copy buttons.
+- **Notifications** — one switch to grant Android's notification access.
+- **Wireless debugging** — opens the exact settings screen.
+
+It cannot turn Wireless debugging on by itself, and neither can any other app. That is a
 platform restriction, verified on a Galaxy A20 running Android 11:
 
 ```
-$ adb shell settings put global adb_wifi_enabled 1     # write is reverted by the system
+$ adb shell settings put global adb_wifi_enabled 1     # the system reverts it
 $ adb shell settings get global adb_wifi_enabled
 0
 $ adb shell appops set app.mirrordock.link WRITE_SECURE_SETTINGS allow
 Error: Unknown operation string: WRITE_SECURE_SETTINGS
 ```
 
-`WRITE_SECURE_SETTINGS` is a signature permission, so `pm grant` cannot give it either. The
-one-time **Enable over Wi-Fi** in MirrorDock is the real fix, and it needs the cable exactly
-once.
+`WRITE_SECURE_SETTINGS` is signature-only, so `pm grant` refuses it too. The one-time
+**Enable over Wi-Fi** in MirrorDock is the real fix and needs the cable exactly once.
 
 ---
 
-## FAQ
+## Honest limits
 
-**Does it need anything installed on the phone?** No. ADB plus scrcpy's server, which scrcpy
-pushes and removes automatically. `MirrorDockLink.apk` is a convenience, not a requirement.
-
-**Audio?** Forwarding is enabled by default. MirrorDock uses scrcpy's default audio source;
-the explicit `playback` source is not supported by scrcpy on Android 11, including the
-SM-A205F. On Android 11, keep the phone unlocked and its screen on while audio starts;
-MirrorDock does this automatically when audio forwarding is enabled. You can turn
-forwarding off under Quality.
-
-**Can Android apps use the Mac camera or microphone?** No. MirrorDock streams the Android
-screen to the Mac; it does not expose Mac peripherals as Android hardware. Android apps
-continue to use the phone's own camera and microphone.
-
-**Why scrcpy instead of custom capture?** The built-in tools are unusable for live video —
-`screenrecord` buffers and stalls a fixed ~36.6 s before flushing anything, and `screencap`
-manages about 1 fps. Measured on this device.
-
-**Security — read this.** `adb tcpip 5555` opens an ADB port on your LAN that does not
-re-authenticate. Anyone on the same network who already has your key can use it. Press
-**Back to USB** when you're done, and don't do this on public Wi-Fi. Wireless debugging
-(with pairing) is the safer option.
+- **Developer options must be enabled on the phone.** There is no way around this: ADB is
+  the only channel that gives a computer screen capture and input on an unrooted Android
+  device, and Android requires the owner to switch it on. Any app claiming otherwise is
+  either rooted or lying. MirrorDock walks you to the screen and does the rest.
+- **The phone must be unlocked for audio.** Android 11 starts audio capture in the
+  foreground only. MirrorDock detects the refusal, keeps mirroring without sound, and says
+  why.
+- **Apple Silicon only** for now — the bundled `adb`, `scrcpy` and libraries are arm64.
+- **One phone at a time**, the one currently attached.
 
 ---
 
-## Requirements
+## How it works
 
-- macOS 13+, Apple Silicon or Intel
-- scrcpy 5.x on `PATH`
-- adb (`brew install android-platform-tools`)
-- Android 11+ for the cable-free flow; older versions work over USB
-- Tested on a Samsung Galaxy A20 (SM-A205F), Android 11
+```
+MirrorDock.app ──spawns──> scrcpy  ──ADB──> phone   (video + audio + input)
+      │                        │
+      │                        └─ scrcpy-server pushed to /data/local/tmp, removed after
+      └── adb reverse tcp:8766 → companion app dials its own loopback
+                                → notifications arrive as newline-delimited JSON
+                                → UNUserNotificationCenter posts them on the Mac
+```
 
-## License
+Quality is chosen from measurements, not guesses: three TCP handshakes for latency, then a
+fixed 8 MB transfer over the same ADB transport for throughput. At runtime the controller
+watches `--print-fps` output and only reacts to **skipped frames** — a phone sitting on a
+still screen legitimately reports 0 fps, and a naive controller would keep degrading quality
+while nothing was wrong.
 
-MIT — see [LICENSE](LICENSE). MirrorDock is unaffiliated with Google, Samsung, Apple or
-Genymobile.
+---
+
+## Credits
+
+Made by **Ahas** with love for **IU**.
+
+Mirroring engine: [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile.
+MirrorDock is unaffiliated with Google, Samsung, Apple or Genymobile.
+
+MIT — see [LICENSE](LICENSE).

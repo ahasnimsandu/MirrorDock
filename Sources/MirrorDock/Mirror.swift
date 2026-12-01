@@ -14,6 +14,12 @@ struct MirrorOptions {
     var bitrateMbps: Int
     var maxFps: Int
     var audio: Bool
+    /// How much audio the player buffers before playing it. scrcpy's default is 50 ms, which
+    /// underruns on a weak phone (the SM-A205F's software Opus encoder cannot keep up) and
+    /// that underrun is exactly what a listener hears as crackling.
+    var audioBufferMs: Int
+    /// "aac" uses the phone's hardware encoder on Samsung; "opus" is software-only.
+    var audioCodec: String
     var turnScreenOff: Bool
     var alwaysOnTop: Bool
     var fullscreen: Bool
@@ -32,6 +38,8 @@ final class Mirror {
 
     var onLog: ((String) -> Void)?
     var onExit: ((Bool) -> Void)?
+    /// Live framerate and dropped-frame count from scrcpy's own counter (--print-fps).
+    var onFPS: ((Double, Int) -> Void)?
     private(set) var isRunning = false
     private var process: Process?
     private var intentionalStops = Set<ObjectIdentifier>()
@@ -50,8 +58,27 @@ final class Mirror {
         FileManager.default.isExecutableFile(atPath: executable)
     }
 
-    /// True when the mirror is running in fitted (borderless, phone-frame) mode.
+    /// True when the mirror window is pinned to the phone frame.
     private(set) var fitted = false
+
+    private static let fpsExpression = try? NSRegularExpression(
+        pattern: "([0-9]+(?:\\.[0-9]+)?)\\s*fps", options: [.caseInsensitive])
+
+    private static let skippedExpression = try? NSRegularExpression(
+        pattern: "\\(\\+([0-9]+) frames skipped\\)", options: [.caseInsensitive])
+
+    /// Frames scrcpy had to drop because the link could not carry them.
+    private static func skippedCount(in text: String) -> Int {
+        guard let expression = skippedExpression else { return 0 }
+        let range = NSRange(text.startIndex..., in: text)
+        var total = 0
+        for match in expression.matches(in: text, range: range) {
+            guard let captured = Range(match.range(at: 1), in: text),
+                  let value = Int(text[captured]) else { continue }
+            total = value
+        }
+        return total
+    }
 
     func start(serial: String, model: String, options: MirrorOptions) {
         guard !isRunning else { return }
@@ -65,9 +92,15 @@ final class Mirror {
             "--window-title", "\(model) - MirrorDock",
             "--max-size", String(options.maxSize),
             "--video-bit-rate", "\(options.bitrateMbps)M",
-            "--max-fps", String(options.maxFps)
+            "--max-fps", String(options.maxFps),
+            "--print-fps"
         ]
-        if !options.audio { args.append("--no-audio") }
+        if options.audio {
+            args.append("--audio-codec=\(options.audioCodec)")
+            args.append("--audio-buffer=\(options.audioBufferMs)")
+        } else {
+            args.append("--no-audio")
+        }
         if options.turnScreenOff { args.append("--turn-screen-off") }
         if options.alwaysOnTop { args.append("--always-on-top") }
         if options.stayAwake { args.append("--stay-awake") }
@@ -109,6 +142,16 @@ final class Mirror {
             guard !data.isEmpty else { return }
             let text = String(decoding: data, as: UTF8.self)
             DispatchQueue.main.async { self?.onLog?(text) }
+            // scrcpy prints "INFO: 60 fps" every second once playback starts; that number is
+            // what the quality controller watches.
+            guard let expression = Mirror.fpsExpression else { return }
+            let range = NSRange(text.startIndex..., in: text)
+            let skipped = Mirror.skippedCount(in: text)
+            for match in expression.matches(in: text, range: range) {
+                guard let captured = Range(match.range(at: 1), in: text),
+                      let value = Double(text[captured]) else { continue }
+                DispatchQueue.main.async { self?.onFPS?(value, skipped) }
+            }
         }
 
         let processID = ObjectIdentifier(p)
@@ -143,7 +186,7 @@ final class Mirror {
 /// Polls adb so the UI can follow the cable being plugged in, removed, or replaced by Wi-Fi.
 final class DeviceMonitor {
 
-    var onChange: (([Device], String) -> Void)?
+    var onChange: (([Device], String, [Adb.AttachedDevice]) -> Void)?
     private var timer: Timer?
     private var busy = false
 
@@ -158,7 +201,8 @@ final class DeviceMonitor {
         guard !busy else { return }
         busy = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let serials = Adb.attachedSerials()
+            let states = Adb.attachedStates()
+            let serials = states.filter { $0.state == "device" }.map(\.serial)
             let found = serials.compactMap { Adb.info($0) }
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -170,7 +214,7 @@ final class DeviceMonitor {
                 } else {
                     status = "Device present but unauthorized - check the phone screen."
                 }
-                self.onChange?(found, status)
+                self.onChange?(found, status, states)
                 self.busy = false
             }
         }

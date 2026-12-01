@@ -14,3 +14,6 @@ android-link/tools/*.jks
 # SDK pieces referenced by android-link/tools/build.sh (machine-local)
 android-link/tools/aapt2
 android-link/tools/android.jar
+
+# built app, disk image and local build products
+*.dmg

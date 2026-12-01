@@ -36,6 +36,45 @@ final class MainController: NSObject {
 
     private let monitor = DeviceMonitor()
     private let mirror = Mirror()
+    private let notifications = NotificationBridge()
+
+    // A phone that is waiting for a tap on its own screen says so here, above everything else.
+    private let banner = Card(frame: .zero)
+    private let bannerTitle = NSTextField(labelWithString: "")
+    private let bannerBody = NSTextField(labelWithString: "")
+    private let bannerSteps = NSTextField(labelWithString: "")
+    private var bannerSerial: String?
+    private var audioHintShown = false
+
+    // Remote pairing key copied from the phone app.
+    private let keyField = NSTextField(string: "")
+
+    // Notifications
+    private let notifySwitch = NSButton(checkboxWithTitle: "Send phone notifications here",
+                                        target: nil, action: nil)
+    private let notificationStatus = NSTextField(labelWithString: "Off")
+    private let notificationList = NSTextField(labelWithString: "Nothing yet.")
+    private var recentNotifications: [PhoneNotification] = []
+
+    // Audio
+    private let audioCodecPopup = NSPopUpButton()
+    private let audioBufferPopup = NSPopUpButton()
+
+    /// Serials this Mac has already seen, so the first-plug banner only appears once.
+    private var knownSerials: Set<String> = []
+
+    // Adaptive quality
+    private let autoQualitySwitch = NSButton(
+        checkboxWithTitle: "Adjust quality to the network automatically", target: nil, action: nil)
+    private let fpsBadge = NSTextField(labelWithString: "")
+    private var liveFPS: Double = 0
+    private var skippedFrames = 0
+    private var slowWindows = 0
+    private var qualityTimer: Timer?
+    private var statusTimer: Timer?
+    private var lastQualityChange = Date.distantPast
+    private var goodWindows = 0
+    private var currentPreset = LinkQuality.balanced
 
     // Stage
     private let stage = PhoneStageView()
@@ -85,6 +124,8 @@ final class MainController: NSObject {
     private static let bitrates = [4, 8, 16, 24]
     private static let fpsValues = [30, 60]
     private static let presets: [(Int, Int, Int)] = [(720, 4, 30), (1024, 8, 60), (1280, 16, 60)]
+    private static let audioCodecs = ["aac", "opus"]
+    private static let audioBuffers = [50, 100, 200, 400]
 
     override init() {
         let backdrop = NSVisualEffectView()
@@ -108,8 +149,12 @@ final class MainController: NSObject {
         ])
 
         loadStoredSettings()
-        monitor.onChange = { [weak self] list, status in self?.refreshDevices(list, status: status) }
+        monitor.onChange = { [weak self] list, status, states in
+            self?.refreshDevices(list, status: status, states: states)
+        }
         refreshDevices(nil)
+        notifications.onStatus = { [weak self] text in self?.setNotificationStatus(text) }
+        notifications.onNotification = { [weak self] note in self?.record(note) }
         mirror.onLog = { [weak self] text in self?.appendLog(text) }
         mirror.onExit = { [weak self] intentional in
             guard let self else { return }
@@ -117,7 +162,16 @@ final class MainController: NSObject {
             if !intentional { self.failoverToWiFiIfAvailable() }
             self.updateButtons()
         }
-        Adb.startDiscovery()
+        mirror.onFPS = { [weak self] fps, skipped in self?.updateFPS(fps, skipped: skipped) }
+
+        // Watch the reported framerate and report back to the phone while a mirror runs.
+        qualityTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.evaluateQuality()
+        }
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+            guard let self, self.mirror.isRunning else { return }
+            self.announceToPhone("connected")
+        }
 
         // Fitted mirrors are pinned to this window's frame, so the window is what the user
         // drags. When the drag ends the mirror is re-fitted to the new spot.
@@ -215,7 +269,10 @@ final class MainController: NSObject {
         transportBadge.textColor = .secondaryLabelColor
         transportBadge.alignment = .center
 
-        let footer = hstack([statusPill, transportBadge, spacer()], spacing: 8)
+        fpsBadge.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+        fpsBadge.textColor = .secondaryLabelColor
+
+        let footer = hstack([statusPill, transportBadge, fpsBadge, spacer()], spacing: 8)
 
         let hint = label("Drag anywhere to move \u{00B7} the mirror re-fits when you let go",
                          .caption2, color: .tertiaryLabelColor)
@@ -273,8 +330,8 @@ final class MainController: NSObject {
             doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor)
         ])
 
-        for section in [headerCard(), connectionCard(), mirrorCard(), controlsCard(),
-                        qualityCard(), logCard()] {
+        for section in [headerCard(), bannerCard(), connectionCard(), mirrorCard(),
+                        controlsCard(), notificationsCard(), qualityCard(), logCard()] {
             doc.addArrangedSubview(section)
             section.widthAnchor.constraint(equalTo: doc.widthAnchor, constant: -36).isActive = true
         }
@@ -285,15 +342,18 @@ final class MainController: NSObject {
         let title = label("Your phone, on Mac.", .title1, weight: .bold)
         let sub = label("A private, low-latency screen share over USB or Wi-Fi.", .subheadline,
                         color: .secondaryLabelColor)
-        return card(vstack([title, sub], spacing: 5))
+        let made = label("Made by Ahas \u{00B7} with love for IU", .caption2,
+                         color: .tertiaryLabelColor)
+        return card(vstack([title, sub, made], spacing: 5))
     }
 
     private func connectionCard() -> NSView {
-        let findButton = NSButton(title: "Connect over Wi-Fi", target: self, action: #selector(findWireless))
+        let findButton = NSButton(title: "Connect over the internet", target: self,
+                                  action: #selector(connectOnline))
         findButton.bezelStyle = .rounded
         findButton.contentTintColor = .controlAccentColor
 
-        let note = label("Remote access uses a private VPN between the phone and Mac, then the phone's VPN IP.",
+        let note = label("Far away: put both devices on the same private network (Tailscale), then paste the key from MirrorDock Link.",
                          .caption2, color: .tertiaryLabelColor)
 
         addressField.placeholderString = "phone IP:port (LAN or VPN)"
@@ -327,7 +387,18 @@ final class MainController: NSObject {
         pairField.widthAnchor.constraint(equalToConstant: 132).isActive = true
         codeField.widthAnchor.constraint(equalToConstant: 82).isActive = true
 
-        return card(vstack([sectionTitle("Wireless & remote"), row1, note, row2, row3, remoteGuide], spacing: 8))
+        keyField.placeholderString = "MD-XXXX-XXXX… from MirrorDock Link"
+        keyField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        keyField.target = self
+        keyField.action = #selector(connectWithKey)
+        let keyButton = NSButton(title: "Connect with key", target: self,
+                                 action: #selector(connectWithKey))
+        keyButton.bezelStyle = .rounded
+        let keyRow = hstack([keyField, keyButton], spacing: 8)
+        keyField.widthAnchor.constraint(equalToConstant: 232).isActive = true
+
+        return card(vstack([sectionTitle("Wireless & remote"), row1, note, row2, keyRow,
+                            row3, remoteGuide], spacing: 8))
     }
 
     private func mirrorCard() -> NSView {
@@ -405,13 +476,34 @@ final class MainController: NSObject {
             s.font = .systemFont(ofSize: 11)
         }
 
+        audioCodecPopup.addItems(withTitles: ["AAC", "Opus"])
+        audioBufferPopup.addItems(withTitles: Self.audioBuffers.map { "\($0) ms" })
+        for p in [audioCodecPopup, audioBufferPopup] {
+            p.target = self
+            p.action = #selector(qualityChanged)
+            p.controlSize = .small
+        }
+
         let row1 = hstack([label("Max size", .caption2, color: .tertiaryLabelColor), sizePopup,
                            label("Bitrate", .caption2, color: .tertiaryLabelColor), bitratePopup,
                            label("FPS", .caption2, color: .tertiaryLabelColor), fpsPopup], spacing: 5)
-        let row2 = vstack([fitSwitch, screenOffSwitch, onTopSwitch], spacing: 4)
-        let row3 = vstack([awakeSwitch, audioSwitch], spacing: 4)
+        autoQualitySwitch.target = self
+        autoQualitySwitch.action = #selector(qualityChanged)
+        autoQualitySwitch.font = .systemFont(ofSize: 11)
 
-        return card(vstack([sectionTitle("More options"), row1, row2, row3], spacing: 10))
+        let row2 = vstack([autoQualitySwitch, fitSwitch, screenOffSwitch, onTopSwitch], spacing: 4)
+        let row3 = vstack([awakeSwitch, audioSwitch], spacing: 4)
+        let row4 = hstack([label("Audio codec", .caption2, color: .tertiaryLabelColor),
+                           audioCodecPopup,
+                           label("Buffer", .caption2, color: .tertiaryLabelColor),
+                           audioBufferPopup], spacing: 5)
+        let audioHint = label("AAC uses the phone's hardware encoder. Raise the buffer if audio crackles over Wi-Fi.",
+                              .caption2, color: .tertiaryLabelColor)
+        audioHint.lineBreakMode = .byWordWrapping
+        audioHint.maximumNumberOfLines = 2
+
+        return card(vstack([sectionTitle("More options"), row1, row2, row3,
+                            row4, audioHint], spacing: 10))
     }
 
     private func logCard() -> NSView {
@@ -431,6 +523,131 @@ final class MainController: NSObject {
         let stack = vstack([sectionTitle("Output"), scroll], spacing: 5)
         scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return card(stack)
+    }
+
+    // ------------------------------------------------------- permission banner
+
+    /// A phone that is plugged in but not trusted shows nothing in the device list, which
+    /// looks like a broken app. This banner says what to tap on the phone instead.
+    private func bannerCard() -> NSView {
+        bannerTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        bannerBody.font = .systemFont(ofSize: 11)
+        bannerBody.textColor = .secondaryLabelColor
+        bannerBody.lineBreakMode = .byWordWrapping
+        bannerBody.maximumNumberOfLines = 3
+        bannerSteps.font = .systemFont(ofSize: 11)
+        bannerSteps.textColor = .secondaryLabelColor
+        bannerSteps.lineBreakMode = .byWordWrapping
+        bannerSteps.maximumNumberOfLines = 8
+
+        let hide = NSButton(title: "Hide", target: self, action: #selector(dismissBanner))
+        hide.bezelStyle = .inline
+        hide.controlSize = .small
+        let head = hstack([bannerTitle, spacer(), hide], spacing: 8)
+        let content = vstack([head, bannerBody, bannerSteps], spacing: 6)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 14),
+            content.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -14),
+            content.topAnchor.constraint(equalTo: banner.topAnchor, constant: 12),
+            content.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -12),
+            bannerBody.widthAnchor.constraint(equalTo: content.widthAnchor),
+            bannerSteps.widthAnchor.constraint(equalTo: content.widthAnchor)
+        ])
+        banner.isHidden = true
+        return banner
+    }
+
+    private func updateBanner(states: [Adb.AttachedDevice]) {
+        let pending = states.first { $0.state == "unauthorized" || $0.state == "offline" }
+        let fresh = states.first { $0.state == "device" && !knownSerials.contains($0.serial) }
+
+        for state in states where state.state == "device" {
+            if knownSerials.insert(state.serial).inserted {
+                UserDefaults.standard.set(Array(knownSerials), forKey: "knownSerials")
+            }
+        }
+
+        guard let subject = pending ?? fresh else {
+            banner.isHidden = true
+            bannerSerial = nil
+            return
+        }
+
+        bannerSerial = subject.serial
+        banner.isHidden = false
+        banner.layer?.borderColor = NSColor.systemOrange.withAlphaComponent(0.55).cgColor
+        banner.layer?.borderWidth = 1
+
+        if subject.state == "unauthorized" || subject.state == "offline" {
+            bannerTitle.stringValue = "Allow USB access on your phone"
+            bannerBody.stringValue = "Android has not trusted this Mac yet, so a banner is waiting on the phone itself."
+            bannerSteps.stringValue = "1. Unlock the phone.\n"
+                + "2. Tap Allow on “Allow USB debugging?”\n"
+                + "3. No prompt? Pull down the notification shade, tap the USB notification and choose “File transfer”.\n"
+                + "USB tethering is not required - MirrorDock only needs debugging access."
+        } else {
+            bannerTitle.stringValue = "Phone connected"
+            bannerBody.stringValue = "\(subject.serial) is ready. Nothing is installed on the phone."
+            bannerSteps.stringValue = "If the phone asks how to use the USB connection, pick “File transfer”.\n"
+                + "USB tethering is not needed for mirroring."
+        }
+    }
+
+    @objc private func dismissBanner() {
+        if let serial = bannerSerial {
+            knownSerials.insert(serial)
+            UserDefaults.standard.set(Array(knownSerials), forKey: "knownSerials")
+        }
+        banner.isHidden = true
+        bannerSerial = nil
+    }
+
+    // ----------------------------------------------------------- notifications
+
+    private func notificationsCard() -> NSView {
+        notifySwitch.target = self
+        notifySwitch.action = #selector(toggleNotifications)
+        notifySwitch.font = .systemFont(ofSize: 11)
+
+        notificationStatus.font = .systemFont(ofSize: 10)
+        notificationStatus.textColor = .tertiaryLabelColor
+        notificationStatus.lineBreakMode = .byWordWrapping
+        notificationStatus.maximumNumberOfLines = 3
+
+        notificationList.font = .systemFont(ofSize: 10)
+        notificationList.textColor = .secondaryLabelColor
+        notificationList.lineBreakMode = .byTruncatingTail
+        notificationList.maximumNumberOfLines = 6
+
+        return card(vstack([sectionTitle("Notifications"), notifySwitch,
+                            notificationStatus, notificationList], spacing: 6))
+    }
+
+    @objc private func toggleNotifications() {
+        let on = notifySwitch.state == .on
+        UserDefaults.standard.set(on, forKey: "notifications")
+        if on, let serial = device?.serial {
+            notifications.start(serial: serial)
+        } else {
+            notifications.stop()
+            setNotificationStatus("Off")
+        }
+    }
+
+    private func setNotificationStatus(_ text: String) {
+        notificationStatus.stringValue = text
+    }
+
+    private func record(_ note: PhoneNotification) {
+        recentNotifications.insert(note, at: 0)
+        if recentNotifications.count > 12 { recentNotifications.removeLast() }
+        let lines = recentNotifications.prefix(6).map { item -> String in
+            let headline = item.title.isEmpty ? item.text : item.title
+            return "\(item.app) \u{00B7} \(headline)"
+        }
+        notificationList.stringValue = lines.isEmpty ? "Nothing yet." : lines.joined(separator: "\n")
     }
 
     // -------------------------------------------------------------- settings
@@ -458,6 +675,21 @@ final class MainController: NSObject {
             d.set(true, forKey: "audio")
             d.set(3, forKey: "settingsVersion")
         }
+        // The software Opus encoder on a low-end phone cannot keep up with scrcpy's 50 ms
+        // buffer, which is what made forwarded audio crackle. AAC is hardware-encoded on
+        // Samsung devices and a deeper buffer absorbs Wi-Fi jitter.
+        if d.integer(forKey: "settingsVersion") < 4 {
+            d.set("aac", forKey: "audioCodec")
+            d.set(200, forKey: "audioBuffer")
+            d.set(4, forKey: "settingsVersion")
+        }
+        let codec = d.string(forKey: "audioCodec") ?? "aac"
+        audioCodecPopup.selectItem(at: Self.audioCodecs.firstIndex(of: codec) ?? 0)
+        let buffer = d.integer(forKey: "audioBuffer").nonZeroOr(200)
+        audioBufferPopup.selectItem(at: Self.audioBuffers.firstIndex(of: buffer) ?? 2)
+        notifySwitch.state = (d.object(forKey: "notifications") as? Bool ?? false) ? .on : .off
+        autoQualitySwitch.state = (d.object(forKey: "autoQuality") as? Bool ?? true) ? .on : .off
+        knownSerials = Set(d.stringArray(forKey: "knownSerials") ?? [])
         fitSwitch.state = (d.object(forKey: "fitFrame") as? Bool ?? false) ? .on : .off
         screenOffSwitch.state = (d.object(forKey: "turnScreenOff") as? Bool ?? true) ? .on : .off
         audioSwitch.state = (d.object(forKey: "audio") as? Bool ?? true) ? .on : .off
@@ -467,11 +699,13 @@ final class MainController: NSObject {
 
     // ---------------------------------------------------------------- device
 
-    private func refreshDevices(_ list: [Device]?, status: String? = nil) {
+    private func refreshDevices(_ list: [Device]?, status: String? = nil,
+                                states: [Adb.AttachedDevice] = []) {
         if let list { devices = list }
 
         let chosen = devices.first(where: { !$0.isWireless }) ?? devices.first
         apply(chosen, status: status)
+        updateBanner(states: states)
     }
 
     private func apply(_ d: Device?, status: String? = nil) {
@@ -498,6 +732,7 @@ final class MainController: NSObject {
         }
         view.needsLayout = true
         view.needsDisplay = true
+        if notifySwitch.state == .on, let d { notifications.start(serial: d.serial) }
         updateButtons()
     }
 
@@ -513,6 +748,14 @@ final class MainController: NSObject {
 
     private func appendLog(_ text: String) {
         if logView.string == "Ready." { logView.string = "" }
+        var text = text
+        // scrcpy keeps mirroring without sound when the phone refuses audio capture, so the
+        // reason has to be spelled out or it just looks like a silent failure.
+        if !audioHintShown, text.contains("Failed to start audio capture") {
+            audioHintShown = true
+            text += "\nAudio needs the phone unlocked before starting: unlock it and press Re-fit. "
+                + "Mirroring continues without sound.\n"
+        }
         logView.string += text
         if logView.string.count > 24_000 {
             logView.string = String(logView.string.suffix(14_000))
@@ -526,6 +769,8 @@ final class MainController: NSObject {
             bitrateMbps: Self.bitrates[max(0, bitratePopup.indexOfSelectedItem)],
             maxFps: Self.fpsValues[max(0, fpsPopup.indexOfSelectedItem)],
             audio: audioSwitch.state == .on,
+            audioBufferMs: Self.audioBuffers[max(0, audioBufferPopup.indexOfSelectedItem)],
+            audioCodec: Self.audioCodecs[max(0, audioCodecPopup.indexOfSelectedItem)],
             turnScreenOff: screenOffSwitch.state == .on,
             alwaysOnTop: onTopSwitch.state == .on,
             fullscreen: false,
@@ -554,6 +799,9 @@ final class MainController: NSObject {
         d.set(o.maxFps, forKey: "maxFps")
         d.set(fitSwitch.state == .on, forKey: "fitFrame")
         d.set(audioSwitch.state == .on, forKey: "audio")
+        d.set(o.audioCodec, forKey: "audioCodec")
+        d.set(o.audioBufferMs, forKey: "audioBuffer")
+        d.set(autoQualitySwitch.state == .on, forKey: "autoQuality")
         d.set(screenOffSwitch.state == .on, forKey: "turnScreenOff")
         d.set(awakeSwitch.state == .on, forKey: "stayAwake")
         d.set(onTopSwitch.state == .on, forKey: "alwaysOnTop")
@@ -563,6 +811,28 @@ final class MainController: NSObject {
 
     @objc private func startMirror() {
         guard let d = device else { return }
+        guard autoQualitySwitch.state == .on else {
+            beginMirror(for: d)
+            return
+        }
+        isPreparingMirror = true
+        updateButtons()
+        appendLog("\nmeasuring the link...\n")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let sample = LinkQuality.measure(serial: d.serial)
+            let preset = LinkQuality.preset(for: sample)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isPreparingMirror = false
+                self.applyPreset(preset)
+                self.appendLog("link \(sample.summary) -> \(preset.name): "
+                    + "\(preset.size) px, \(preset.bitrate) Mbps, \(preset.fps) fps\n")
+                self.beginMirror(for: d)
+            }
+        }
+    }
+
+    private func beginMirror(for d: Device) {
         guard !d.isWireless else {
             launchMirror(for: d)
             return
@@ -623,6 +893,7 @@ final class MainController: NSObject {
         }
         lastFrame = frame
         mirror.start(serial: d.serial, model: d.model, options: options)
+        announceToPhone("connected")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.updateButtons() }
     }
 
@@ -657,8 +928,89 @@ final class MainController: NSObject {
     @objc private func stopMirror() {
         isFailingOver = false
         isPreparingMirror = false
+        announceToPhone("disconnected")
         mirror.stop()
+        fpsBadge.stringValue = ""
         updateButtons()
+    }
+
+    // -------------------------------------------------------- adaptive quality
+
+    private func updateFPS(_ fps: Double, skipped: Int) {
+        liveFPS = fps
+        skippedFrames = skipped
+        guard mirror.isRunning else { return }
+        let target = currentPreset.fps
+        let colour: NSColor = fps >= Double(target) * 0.9 ? .systemGreen
+            : (fps >= Double(target) * 0.6 ? .systemOrange : .systemRed)
+        fpsBadge.stringValue = String(format: "%.0f fps", fps)
+        fpsBadge.textColor = colour
+    }
+
+    /// Called every five seconds while a mirror runs. Steps the quality down when the picture
+    /// is not keeping up and back up once the link has been healthy for half a minute.
+    private func evaluateQuality() {
+        guard autoQualitySwitch.state == .on, mirror.isRunning, let d = device else { return }
+        guard Date().timeIntervalSince(lastQualityChange) > 18 else { return }
+        let target = Double(currentPreset.fps)
+
+        // Dropped frames are the honest signal: a phone sitting on a still screen reports
+        // 0 fps while the link is perfectly fine, so the framerate alone would make quality
+        // fall for no reason. Skipped frames only happen when the link cannot keep up.
+        slowWindows = skippedFrames > 0 ? slowWindows + 1 : 0
+
+        if slowWindows >= 2 {
+            goodWindows = 0
+            if let lower = LinkQuality.lower(than: currentPreset) {
+                slowWindows = 0
+                step(to: lower, device: d, note: "link dropping frames - dropping to \(lower.name)")
+            }
+        } else if liveFPS >= target * 0.95, skippedFrames == 0 {
+            goodWindows += 1
+            if goodWindows >= 8, let higher = LinkQuality.higher(than: currentPreset) {
+                goodWindows = 0
+                step(to: higher, device: d, note: "link healthy - moving up to \(higher.name)")
+            }
+        } else {
+            goodWindows = 0
+        }
+    }
+
+    private func step(to preset: LinkQuality.Preset, device d: Device, note: String) {
+        lastQualityChange = Date()
+        goodWindows = 0
+        appendLog("\n\(note): \(preset.size) px, \(preset.bitrate) Mbps, \(preset.fps) fps\n")
+        applyPreset(preset)
+        mirror.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.device?.serial == d.serial else { return }
+            self.mirror.start(serial: d.serial, model: d.model, options: self.options)
+        }
+    }
+
+    private func applyPreset(_ preset: LinkQuality.Preset) {
+        currentPreset = preset
+        sizePopup.selectItem(at: Self.sizes.firstIndex(of: preset.size) ?? 1)
+        bitratePopup.selectItem(at: Self.bitrates.firstIndex(of: preset.bitrate) ?? 1)
+        fpsPopup.selectItem(at: Self.fpsValues.firstIndex(of: preset.fps) ?? 1)
+        presetControl.selectedSegment = Self.presets.firstIndex {
+            $0 == (preset.size, preset.bitrate, preset.fps)
+        } ?? -1
+        qualityChanged()
+    }
+
+    /// Tells the phone app that a Mac is attached, so its own screen says so too.
+    private func announceToPhone(_ state: String) {
+        guard let serial = device?.serial else { return }
+        let host = Host.current().localizedName ?? "Mac"
+        DispatchQueue.global(qos: .utility).async {
+            // The component is named explicitly: an implicit broadcast can be dropped, and
+            // this one only has to reach the companion app.
+            _ = Adb.run(["-s", serial, "shell", "am", "broadcast",
+                         "-n", "app.mirrordock.link/.StatusReceiver",
+                         "-a", "app.mirrordock.link.STATUS",
+                         "--es", "host", host, "--es", "state", state])
+        }
     }
 
     @objc private func refitMirror() {
@@ -705,49 +1057,25 @@ final class MainController: NSObject {
 
     // ------------------------------------------------------------- wireless
 
-    /// Discovers the phone through mDNS: no cable, no typed address.
-    @objc private func findWireless() {
-        appendLog("\nsearching the local network (mDNS)...\n")
-        for b in wirelessButtons { b.isEnabled = false }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            Adb.startDiscovery()
-            var services: [Adb.MdnsService] = []
-            for _ in 0..<8 {
-                services = Adb.discover()
-                if services.contains(where: { $0.kind.contains("_adb-tls-connect") }) { break }
-                Thread.sleep(forTimeInterval: 0.75)
-            }
-
-            let pairing = services.first { $0.kind.contains("_adb-tls-pairing") }
-            let connectable = services.first {
-                $0.kind.contains("_adb-tls-connect") || $0.kind.contains("_adb._tcp")
-            }
-
-            if let connectable {
-                let message = Adb.connect(connectable.address)
-                DispatchQueue.main.async {
-                    self?.addressField.stringValue = connectable.address
-                    self?.appendLog("found \(connectable.name) at \(connectable.address)\n\(message)\n")
-                    self?.monitor.refresh()
-                    self?.updateButtons()
-                }
-            } else if let pairing {
-                DispatchQueue.main.async {
-                    self?.pairField.stringValue = pairing.address
-                    self?.appendLog("found a pairing service at \(pairing.address).\n"
-                        + "Enter the code from the phone, then press Pair.\n")
-                    self?.updateButtons()
-                }
-            } else {
-                DispatchQueue.main.async {
-                    self?.appendLog("No Android debugging service was discovered. On the phone, open\n"
-                        + "Developer options → Wireless debugging and turn it on. Keep the phone\n"
-                        + "unlocked, allow MirrorDock's Local Network access in macOS Settings,\n"
-                        + "then tap Find again. Both devices must be on the same Wi-Fi network.\n")
-                    self?.updateButtons()
-                }
-            }
+    /// Connects using the pairing key, or the address already in the field.
+    ///
+    /// This replaces the old local-network scan. Scanning only ever found a phone on the same
+    /// Wi-Fi, and told you nothing once it was somewhere else; the key travels over the
+    /// internet instead, so the same button works from another network or another country.
+    @objc private func connectOnline() {
+        if !keyField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
+            connectWithKey()
+            return
         }
+        if !addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
+            connectWireless()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Connect from anywhere"
+        alert.informativeText = "Open MirrorDock Link on the phone and copy its pairing key, then paste it into Wireless & remote.\n\nThe key carries the phone's addresses, so this Mac reaches it over the internet exactly the way it does on your own Wi-Fi - no scanning, no network to share."
+        alert.addButton(withTitle: "Got it")
+        alert.runModal()
     }
 
     @objc private func enableWireless() {
@@ -825,10 +1153,43 @@ final class MainController: NSObject {
         }
     }
 
+    /// Connects using the short key the phone app shows, trying the private VPN address
+    /// first, then a forwarded public address, then the local network.
+    @objc private func connectWithKey() {
+        guard let endpoints = PairKey.decode(keyField.stringValue) else {
+            appendLog("\nThat key is not valid. Copy it again from MirrorDock Link on the phone.\n")
+            return
+        }
+        let candidates = endpoints.candidates
+        guard !candidates.isEmpty else {
+            appendLog("\nThe key has no addresses. Open MirrorDock Link on the phone and copy it again.\n")
+            return
+        }
+        appendLog("\nkey: \(PairKey.describe(endpoints)) - trying \(candidates.joined(separator: ", "))\n")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            for candidate in candidates {
+                let message = Adb.connect(candidate)
+                let connected = Adb.attachedSerials().contains(candidate)
+                DispatchQueue.main.async {
+                    self?.appendLog("\(candidate): \(message)\n")
+                    if connected {
+                        self?.addressField.stringValue = candidate
+                        self?.monitor.refresh()
+                    }
+                }
+                if connected { return }
+            }
+            DispatchQueue.main.async {
+                self?.appendLog("No address in the key answered. Keep MirrorDock Link switched on, and for a phone\n"
+                    + "far away keep the private network (Tailscale) connected on both devices.\n")
+            }
+        }
+    }
+
     @objc private func showRemoteGuide() {
         let alert = NSAlert()
-        alert.messageText = "Mirror your phone remotely"
-        alert.informativeText = "A secure private VPN must connect both devices; MirrorDock alone cannot reach a phone behind another network. Install Tailscale on the Mac and Android phone and sign into the same tailnet.\n\nOne-time setup near the phone:\n1. Connect by USB and approve ADB on Android.\n2. Tap Enable over Wi-Fi in MirrorDock.\n3. Connect both devices to Tailscale.\n4. Enter the phone's Tailscale IP with :5555 in the address field and tap Connect.\n\nKeep Tailscale running on Android. Never expose ADB port 5555 to the public internet."
+        alert.messageText = "Mirror your phone from anywhere"
+        alert.informativeText = "MirrorDock reaches the phone directly, so a phone on another network needs a path to it. Tailscale is free for personal use, gives a direct device-to-device link over WireGuard, and is the lowest-latency option that needs no router configuration.\n\nOne-time setup near the phone:\n1. Plug in by USB and tap Allow on Android.\n2. Tap Enable over Wi-Fi in MirrorDock.\n3. Install Tailscale on the phone and on this Mac, sign into the same account.\n4. Open MirrorDock Link on the phone, turn on the pairing key, and copy it.\n5. Paste the key here and press Connect with key.\n\nThe key carries the phone's private address, so there is nothing to look up. Keep Tailscale running on both devices and never forward ADB port 5555 to the public internet."
         alert.addButton(withTitle: "Got it")
         alert.runModal()
     }
@@ -870,6 +1231,10 @@ final class MainController: NSObject {
     func shutdown() {
         NotificationCenter.default.removeObserver(self)
         refitWork?.cancel()
+        announceToPhone("disconnected")
+        qualityTimer?.invalidate()
+        statusTimer?.invalidate()
+        notifications.stop()
         mirror.stop()
         monitor.invalidate()
     }
